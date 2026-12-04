@@ -493,6 +493,8 @@ ws.onmessage=(e)=>{
     document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
     const bots=chatLog.querySelectorAll('.msg-bot');
     if(bots.length){const last=bots[bots.length-1];last.style.opacity='1';last._versions.push(d.message);last._idx=last._versions.length-1;last._renderVer();chatLog.scrollTop=chatLog.scrollHeight;}
+  }else if(d.type==='temp_tick'){
+    document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
   }else if(d.type==='drives_update'){
     document.getElementById('drives-badge').textContent=`BRD: ${d.drives.boredom.toFixed(2)} | CUR: ${d.drives.curiosity.toFixed(2)} | STB: ${d.drives.stubbornness.toFixed(2)}`;
   }else if(d.type==='b_update'){
@@ -584,8 +586,31 @@ async def websocket_endpoint(ws: WebSocket):
             messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:] + [{"role": "user", "content": user_msg}]
             t0 = time.time()
             try:
-                res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=messages, temperature=curr_temp)
-                bot_msg = res.choices[0].message.content or ""
+                partial = ""
+                clause_temp = max(0.45, round(curr_temp - 0.15, 2))
+                await ws.send_text(json.dumps({"type": "temp_tick", "temp": clause_temp}))
+                for _ in range(4):
+                    step_msgs = messages + ([{"role": "assistant", "content": partial}] if partial else [])
+                    res = await client_c.chat.completions.create(
+                        model="qwen2.5-1.5b",
+                        messages=step_msgs,
+                        temperature=clause_temp,
+                        max_tokens=36,
+                        stop=[".", "?", "!", "\n"]
+                    )
+                    chunk = (res.choices[0].message.content or "").strip()
+                    if not chunk:
+                        break
+                    low_c = chunk.lower()
+                    is_q_or_dec = any(k in low_c for k in ("what", "why", "how", "guess", "bet", "let's", "gonna", "should", "wonder", "actually", "or "))
+                    punct = "?" if any(low_c.startswith(q) or f" {q}" in low_c for q in ("what", "why", "how", "who", "where", "when", "do you", "are you", "can you", "is it")) else ("!" if any(d in low_c for d in ("let's", "bet", "gonna", "never", "awesome")) else ".")
+                    partial += chunk.rstrip(".?!") + punct + " "
+                    clause_temp = min(1.15, round(curr_temp + 0.35, 2)) if is_q_or_dec else max(0.45, round(curr_temp - 0.15, 2))
+                    await ws.send_text(json.dumps({"type": "temp_tick", "temp": clause_temp}))
+                    if len(partial) > 150:
+                        break
+                bot_msg = partial.strip() or "..."
+                await ws.send_text(json.dumps({"type": "temp_tick", "temp": round(curr_temp, 2)}))
             except Exception as e:
                 await ws.send_text(json.dumps({"type": "error", "message": f"Port 8001 unreachable: {str(e)[:60]}"}))
                 continue
