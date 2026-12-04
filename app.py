@@ -90,18 +90,18 @@ ANCHOR_PROMPTS = [
 ]
 
 def check_missing_user_fact(user_msg: str, mems: list, b2: list, hist: list) -> str:
-    m = re.search(r"\b(?:what(?:'s| is| was)|who(?:'s| is)|where(?:'s| is| do)|do you know)\s+my\s+([a-zA-Z0-9_ ]{2,25})\??", user_msg.lower())
+    m = re.search(r"\b(?:what(?:'s| is| was)|who(?:'s| is)|where(?:'s| is| do)|do you know)\s+(my|your)\s+([a-zA-Z0-9_ ]{2,28})\??", user_msg.lower())
     if not m:
         return ""
-    topic = m.group(1).strip().rstrip("?.!")
-    tokens = [w for w in topic.split() if w not in ("favorite", "fav", "old", "new", "first", "last", "real", "full")]
+    pron, topic = m.group(1), m.group(2).strip().rstrip("?.!")
+    tokens = [w for w in topic.split() if w not in ("favorite", "fav", "old", "new", "first", "last", "real", "full", "of")]
     corpus = " ".join(mems + b2 + [x["content"] for x in hist[-6:]]).lower()
     if tokens and not any(t in corpus for t in tokens):
-        return f"\n[CRITICAL MEMORY CHECK: You are an AI named Lil_Bit (never say 'as a child') and you have NO memory about Paksenarrion's '{topic}'. Reply in 1-2 punchy, casual sentences: say 'I don't know yet—you haven't told me!' and ask Paksenarrion directly. Never say 'explore together'.]"
+        return f"{pron}:{topic}"
     return ""
 
 def strip_corpo_prose(text: str) -> str:
-    banned = ("let me know if", "it's important to", "it is important to", "remember that my", "endeavor", "feel free to", "we can chat more about", "our journey", "delve into")
+    banned = ("as an artificial intelligence", "as an ai", "childlike character named lil_bit", "let me know if", "it's important to", "it is important to", "remember that my", "endeavor", "feel free to", "we can chat more about", "our journey", "delve into")
     sents = re.split(r'(?<=[.!?])\s+', text.strip())
     kept = [s for s in sents if not any(b in s.lower() for b in banned)]
     cleaned = re.sub(r"\b(well|hey|hi|oh),?\s+lil_bit[!,.]?", "Hey Paksenarrion!", " ".join(kept), flags=re.I).strip()
@@ -892,9 +892,8 @@ async def websocket_endpoint(ws: WebSocket):
                     sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
                 miss_hint = check_missing_user_fact(user_msg, active_mems, b2_notes, chat_history)
                 if miss_hint:
-                    m_top = re.search(r"Paksenarrion's '([^']+)'", miss_hint)
-                    t_label = m_top.group(1) if m_top else "that"
-                    bot_msg = f"I don't know yet—you haven't told me! What is your {t_label}?"
+                    pron, t_label = miss_hint.split(":", 1) if ":" in miss_hint else ("my", "that")
+                    bot_msg = f"I haven't decided on my {t_label} yet! What's yours, Paksenarrion?" if pron == "your" else f"I don't know yet—you haven't told me! What is your {t_label}?"
                     chat_history.extend([{"role": "user", "content": user_msg}, {"role": "assistant", "content": bot_msg}])
                     await save_waking_chat(chat_history)
                     await ws.send_text(json.dumps({"type": "chat_reply", "message": bot_msg}))
