@@ -167,7 +167,6 @@ async def load_waking_chat():
             items = json.loads(raw)
             if isinstance(items, list):
                 chat_history.clear()
-        await r.delete("c:waking_chat")
                 chat_history.extend(items[-24:])
         except Exception:
             pass
