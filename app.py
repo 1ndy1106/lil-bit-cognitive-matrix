@@ -221,9 +221,7 @@ async def b_background_reflection(user_msg: str, bot_msg: str):
                 await r.zrem("b:weighted_memories", old_txt)
                 await r.srem("b:anchor_pool", old_txt)
                 action_note = f"B DELETE [#{idx}]: {old_txt[:45]}"
-            elif op == "UPDATE" and len(current_mems) > 0 and len(mem_str) > 4:
-                if not (0 <= idx < len(current_mems)):
-                    idx = 0
+            elif op == "UPDATE" and 0 <= idx < len(current_mems) and current_mems[idx][1] < 9.0 and len(mem_str) > 4:
                 old_txt = current_mems[idx][0]
                 await r.zrem("b:weighted_memories", old_txt)
                 await r.srem("b:anchor_pool", old_txt)
