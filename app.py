@@ -520,8 +520,9 @@ function sendMessage(e){
   if(!txt)return;
   const div=document.createElement('div');div.className='msg msg-user';div.textContent=txt;
   chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;if(d.type==='chat_reply')speakText(d.message);
-  ws.send(JSON.stringify({message:txt}));
-  chatInput.value='';
+  ws.send(JSON.stringify({message:txt}));chatInput.value='';chatInput.blur();setTimeout(()=>{chatInput.value='';chatInput.focus();},10);
+  chatInput.setAttribute('value','');
+  requestAnimationFrame(()=>{chatInput.value='';});
 }
 function appendLog(st,lat,msg){
   const d=document.createElement('div');
@@ -615,7 +616,7 @@ _whisper_model = None
 def get_whisper():
     global _whisper_model
     if _whisper_model is None:
-        _whisper_model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+        _whisper_model = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=1)
     return _whisper_model
 
 @app.post("/stt")
@@ -759,7 +760,8 @@ async def websocket_endpoint(ws: WebSocket):
             await broadcast_all({"type": "bs_event", "status": "PASS" if rep_score < 0.15 else "WARN", "latency": lat, "message": f"Turn complete | Temp={curr_temp:.2f} | 3-gram Rep={rep_score:.3f}"})
             turn_counter += 1
             salient = any(k in user_msg.lower() for k in ("my name", "i am ", "i'm ", "creator", "remember", "call me"))
-            asyncio.create_task(post_reply_deep_thought(user_msg, bot_msg, curr_temp, run_b=bool(salient or turn_counter % 4 == 0)))
+            if salient or turn_counter % 2 == 0:
+                asyncio.create_task(post_reply_deep_thought(user_msg, bot_msg, curr_temp, run_b=bool(salient or turn_counter % 4 == 0)))
     except WebSocketDisconnect:
         if ws in active_sockets:
             active_sockets.remove(ws)
