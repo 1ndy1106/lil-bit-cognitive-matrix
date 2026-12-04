@@ -891,7 +891,16 @@ async def websocket_endpoint(ws: WebSocket):
                 if active_mems:
                     sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
                 miss_hint = check_missing_user_fact(user_msg, active_mems, b2_notes, chat_history)
-                messages = [{"role": "system", "content": sys_prompt + miss_hint}] + chat_history[-8:]
+                if miss_hint:
+                    m_top = re.search(r"Paksenarrion's '([^']+)'", miss_hint)
+                    t_label = m_top.group(1) if m_top else "that"
+                    bot_msg = f"I don't know yet—you haven't told me! What is your {t_label}?"
+                    chat_history.extend([{"role": "user", "content": user_msg}, {"role": "assistant", "content": bot_msg}])
+                    await save_waking_chat(chat_history)
+                    await ws.send_text(json.dumps({"type": "chat_reply", "message": bot_msg}))
+                    await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 1, "message": f"EPISTEMIC GATE: Unknown '{t_label}' -> honest 'I don't know yet'"})
+                    continue
+                messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:]
                 t0 = time.time()
                 try:
                     res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=messages, temperature=curr_temp)
