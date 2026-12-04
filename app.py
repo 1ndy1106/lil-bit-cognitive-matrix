@@ -40,7 +40,7 @@ async def post_reply_deep_thought(u: str, b: str, t: float, run_b: bool = False)
     try:
         dt = min(1.15, round(t + 0.35, 2))
         t0 = time.time()
-        pr = f"You are Lil_Bit thinking silently to yourself in first person ('I', 'me') right after speaking to Paksenarrion. Paksenarrion said: \"{u}\" | You said: \"{b}\". In 1-2 honest first-person sentences (never refer to yourself as Lil_Bit or mention temperature), what are you secretly thinking or noticing?"
+        pr = f"Write Lil_Bit's secret 1-sentence inner thought in first person ('I'). Never claim to be Paksenarrion. Paksenarrion just said: \"{u}\". Start with 'I think' or 'I wonder':"
         res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=[{"role": "user", "content": pr}], temperature=dt, frequency_penalty=0.75, max_tokens=90)
         txt = (res.choices[0].message.content or "").strip()
         if txt:
