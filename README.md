@@ -53,3 +53,4 @@ A persistent, self-motivated AI architecture built around a tri-module cognitive
 2. **"Continue" Action:** UI button allowing Lil_Bit to seamlessly extend her previous thought or keep speaking unprompted.
 3. **Two-Way Voice Integration:** Web Speech API (STT/TTS) in the mobile UI for immediate hands-free chat, upgradable to local Whisper + Kokoro/Piper on dedicated hardware.
 4. **Smarter Memory Curation & Creation:** Typed memory tags (`[FACT]`, `[DRIVE]`, `[SELF]`, `[EVENT]`), semantic merging during BS sleep consolidation, and cold-storage archiving (`memories_archive.txt`).
+5. **Hidden High-Temperature Post-Reply Deep Thought (Module C):** After sending her fast visible reply, run a second hidden, high-temperature internal reflection pass (`T + 0.35`) not shown in the chat UI—feeding deeper lateral insights into her next turn's context and Module B's memory sweeps.
