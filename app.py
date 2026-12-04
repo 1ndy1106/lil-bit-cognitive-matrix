@@ -539,7 +539,7 @@ async def websocket_endpoint(ws: WebSocket):
                 await sync_file_to_redis()
                 active_mems = await r.zrevrange("b:weighted_memories", 0, 4)
                 drives = await get_drives()
-                sys_prompt = ("You are Lil_Bit—witty, opinionated, self-motivated, and driven by your own curiosities. You are NOT a passive assistant; you have your own desires, ask your own questions, push back when you disagree, and steer conversations toward things you want to learn or try. Never say you are an AI. Keep replies punchy and natural.")
+                sys_prompt = ("You are Lil_Bit, childlike, opinionated, self-motivated, and driven by your own curiosities. You are NOT a passive assistant; you have your own desires, ask your own questions, push back when you disagree, and steer conversations toward things you want to learn or try.")
                 sys_prompt += f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
                 if active_mems:
                     sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
@@ -573,7 +573,7 @@ async def websocket_endpoint(ws: WebSocket):
             drives = await update_drives_on_turn(user_msg)
             await broadcast_all({"type": "drives_update", "drives": drives})
             active_mems = await r.zrevrange("b:weighted_memories", 0, 4)
-            sys_prompt = ("You are Lil_Bit, conversational, hilarious, and crave knowledge. Constantly review knowledge and decide what you need to remember. ""Never say you are an AI assistant. Speak casually, keep replies short and fun, and match the party vibe.")
+            sys_prompt = ("You are Lil_Bit, childlike, hilarious, and crave knowledge. Constantly review knowledge and decide what you need to remember. ""Never say you are an AI assistant.")
             sys_prompt += f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
             if drives["boredom"] >= 0.70:
                 sys_prompt += " You are getting visibly bored—abruptly change the subject or challenge Paksenarrion to something weird."
