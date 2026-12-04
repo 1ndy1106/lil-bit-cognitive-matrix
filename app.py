@@ -27,6 +27,7 @@ active_histories: List[list] = []
 
 system_state = {
     "mode": "WAKING",
+    "powered": True,
     "active_version": "STD-v1",
     "version_num": 1,
     "last_activity": time.time(),
@@ -175,7 +176,7 @@ async def sync_redis_to_file():
         for txt, sc in mems:
             f.write(f"{sc:.2f} | {txt}\n")
 
-async def b_background_reflection(user_msg: str, bot_msg: str):
+async def b_background_reflection(user_msg: str, bot_msg: str, deep_thought: str = ""):
     if b_reflection_lock.locked():
         await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": "B busy: skipping intermediate reflection"})
         return
@@ -403,7 +404,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
     <span id="temp-badge" class="badge">T: 0.65</span>
     <span id="drives-badge" class="badge">BRD: 0.25 | CUR: 0.70 | STB: 0.30</span>
   </div>
-  <button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Sleep</button>
+  <div style="display:flex;gap:6px"><button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Sleep</button><button id="power-btn" style="background:#7f1d1d;color:#fecaca;border:1px solid #ef4444;padding:7px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer" onclick="ws.send(JSON.stringify({action:'toggle_power'}))">Stop</button></div>
 </header>
 <nav id="mobile-tabs">
   <button class="tab-btn active" onclick="switchTab('chat', this)">Chat</button>
@@ -415,7 +416,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
     <div id="chat-log"></div>
     <form id="chat-form" onsubmit="sendMessage(event)">
       <input id="chat-input" type="text" placeholder="Talk to Lil_Bit..." autocomplete="off"/>
-      <button id="send-btn" type="submit">Send</button>
+      <button id="cont-btn" type="button" style="background:#1e293b;color:var(--accent);border:1px solid var(--accent);padding:0 12px;border-radius:8px;font-weight:bold;font-size:13px;cursor:pointer;flex-shrink:0" onclick="if(!this.disabled)ws.send(JSON.stringify({action:'continue'}))">Cont.</button><button id="send-btn" type="submit">Send</button>
     </form>
   </section>
   <section id="panel-right" class="col">
@@ -452,6 +453,7 @@ function appendLog(st,lat,msg){
 function renderMems(mems){
   document.getElementById('memory-list').innerHTML=(mems||[]).map(m=>`<div class="mem-item"><span class="mem-score ${m.score>=8?'mem-anchor':''}">[${m.score.toFixed(2)}]</span><span style="flex:1">${m.text}</span></div>`).join('');
 }
+function setPower(on){const pb=document.getElementById('power-btn');if(!pb)return;pb.textContent=on?'Stop':'Start';pb.style.background=on?'#7f1d1d':'#14532d';pb.style.borderColor=on?'#ef4444':'#22c55e';pb.style.color=on?'#fecaca':'#bbf7d0';chatInput.disabled=!on;document.getElementById('send-btn').disabled=!on;if(document.getElementById('cont-btn'))document.getElementById('cont-btn').disabled=!on;document.getElementById('sleep-btn').disabled=!on;document.getElementById('mode-badge').textContent=on?'WAKING':'STOPPED';}
 function setMode(m,v){
   const b=document.getElementById('mode-badge');
   b.textContent=m==='SLEEP_REFRACTING'?'SLEEPING':m;
@@ -501,7 +503,7 @@ ws.onmessage=(e)=>{
     if(!document.getElementById('panel-right').classList.contains('mobile-active'))document.getElementById('tab-mem').textContent='Memory & BS •';
   }else if(d.type==='bs_event'){
     appendLog(d.status,d.latency,d.message);
-  }else if(d.type==='mode_change'){
+  }else if(d.type==='power_change'){setPower(d.powered);}else if(d.type==='mode_change'){
     setMode(d.mode,d.version);
   }else if(d.type==='error'){
     appendLog('ERR',0,d.message);
@@ -525,6 +527,33 @@ async def websocket_endpoint(ws: WebSocket):
     try:
         while True:
             payload = json.loads(await ws.receive_text())
+            if payload.get("action") == "toggle_power":
+                system_state["powered"] = not system_state.get("powered", True)
+                await broadcast_all({"type": "power_change", "powered": system_state["powered"]})
+                await broadcast_all({"type": "bs_event", "status": "PASS" if system_state["powered"] else "WARN", "latency": 0, "message": f"SYSTEM POWER: {'ONLINE' if system_state['powered'] else 'STOPPED'}"})
+                continue
+            if payload.get("action") == "continue":
+                if not system_state.get("powered", True) or system_state["mode"] == "SLEEP_REFRACTING":
+                    continue
+                curr_temp = float(await r.get("c:temperature") or 0.70)
+                await sync_file_to_redis()
+                mems = await r.zrevrange("b:weighted_memories", 0, 4)
+                dr = await get_drives()
+                sp = f"You are Lil_Bit—witty, opinionated, self-motivated. Never say you are an AI. User is Paksenarrion. Current Time: {get_temporal_context()}. Drives: BRD={dr['boredom']:.2f}, CUR={dr['curiosity']:.2f}, STB={dr['stubbornness']:.2f}."
+                if system_state.get("last_deep_thought"):
+                    sp += f"\n[Insight: {system_state['last_deep_thought']}]"
+                if mems:
+                    sp += "\nMemories:\n" + "\n".join(f"- {m}" for m in mems)
+                msgs = [{"role": "system", "content": sp}] + chat_history[-8:] + [{"role": "user", "content": "[Continue your previous thought naturally or follow your curiosity—keep it punchy.]"}]
+                t0 = time.time()
+                res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=msgs, temperature=min(1.05, round(curr_temp + 0.1, 2)), frequency_penalty=0.75, max_tokens=140)
+                cmsg = (res.choices[0].message.content or "").strip() or "..."
+                system_state["last_activity"] = time.time()
+                chat_history.append({"role": "assistant", "content": cmsg})
+                await ws.send_text(json.dumps({"type": "chat_reply", "message": cmsg}))
+                await broadcast_all({"type": "bs_event", "status": "PASS", "latency": int((time.time()-t0)*1000), "message": f"CONTINUE complete | T={curr_temp:.2f}"})
+                asyncio.create_task(post_reply_deep_thought("[Continued]", cmsg, curr_temp, run_b=False))
+                continue
             if payload.get("action") == "trigger_sleep":
                 asyncio.create_task(run_sleep_mode_refraction())
                 continue
@@ -540,7 +569,7 @@ async def websocket_endpoint(ws: WebSocket):
                 active_mems = await r.zrevrange("b:weighted_memories", 0, 4)
                 drives = await get_drives()
                 sys_prompt = ("You are Lil_Bit, childlike, opinionated, self-motivated, and driven by your own curiosities. You are NOT a passive assistant; you have your own desires, ask your own questions, push back when you disagree, and steer conversations toward things you want to learn or try.")
-                sys_prompt += f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
+                sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)." + (f"\n[Insight: {system_state['last_deep_thought']}]" if system_state.get("last_deep_thought") else "") + f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
                 if active_mems:
                     sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
                 messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:]
@@ -607,8 +636,7 @@ async def websocket_endpoint(ws: WebSocket):
             await broadcast_all({"type": "bs_event", "status": "PASS" if rep_score < 0.15 else "WARN", "latency": lat, "message": f"Turn complete | Temp={curr_temp:.2f} | 3-gram Rep={rep_score:.3f}"})
             turn_counter += 1
             salient = any(k in user_msg.lower() for k in ("my name", "i am ", "i'm ", "creator", "remember", "call me"))
-            if salient or turn_counter % 4 == 0:
-                asyncio.create_task(b_background_reflection(user_msg, bot_msg))
+            asyncio.create_task(post_reply_deep_thought(user_msg, bot_msg, curr_temp, run_b=bool(salient or turn_counter % 4 == 0)))
     except WebSocketDisconnect:
         if ws in active_sockets:
             active_sockets.remove(ws)
