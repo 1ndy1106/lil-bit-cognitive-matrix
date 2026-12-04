@@ -472,7 +472,37 @@ let curAudio=null;
 const vsel=document.getElementById('voice-sel');
 if(vsel&&localStorage.getItem('lilbit_voice_id'))vsel.value=localStorage.getItem('lilbit_voice_id');
 function speakText(t){if(!voiceOn||!t)return;if(curAudio){curAudio.pause();curAudio=null;}const vid=(document.getElementById('voice-sel')?.value)||'en-US-AvaNeural';curAudio=new Audio(`/tts?text=${encodeURIComponent(t)}&voice=${encodeURIComponent(vid)}`);curAudio.play().catch(()=>{});}
-function startMic(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){appendLog('WARN',0,'SpeechRecognition not supported.');return;}const m=document.getElementById('mic-btn'),r=new SR();r.lang='en-US';m.style.borderColor='var(--err)';m.textContent='🔴';r.onresult=(e)=>{chatInput.value=e.results[0][0].transcript;document.getElementById('chat-form').requestSubmit();};r.onend=()=>{m.style.borderColor='var(--border)';m.textContent='🎤';};r.start();}
+let mediaRec=null,audioChunks=[];
+async function startMic(){
+  const m=document.getElementById('mic-btn');
+  if(mediaRec&&mediaRec.state==='recording'){mediaRec.stop();return;}
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    audioChunks=[];
+    mediaRec=new MediaRecorder(stream);
+    mediaRec.ondataavailable=(e)=>{if(e.data.size>0)audioChunks.push(e.data);};
+    mediaRec.onstop=async()=>{
+      stream.getTracks().forEach(t=>t.stop());
+      m.textContent='⏳';m.style.borderColor='var(--warn)';
+      const blob=new Blob(audioChunks,{type:'audio/webm'});
+      const fd=new FormData();fd.append('audio',blob,'voice.webm');
+      try{
+        const resp=await fetch('/stt',{method:'POST',body:fd});
+        const data=await resp.json();
+        if(data.text){
+          const msg=data.tone&&data.tone!=='conversational'?`${data.text} [voice tone: ${data.tone}]`:data.text;
+          const div=document.createElement('div');div.className='msg msg-user';div.textContent=data.text;
+          chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;
+          ws.send(JSON.stringify({message:msg}));
+        }
+      }catch(err){appendLog('WARN',0,'STT error: '+err.message);}
+      chatInput.value='';
+      m.style.borderColor='var(--border)';m.textContent='🎤';
+    };
+    mediaRec.start();
+    m.style.borderColor='var(--err)';m.textContent='⏹️';
+  }catch(err){appendLog('WARN',0,'Mic permission denied: '+err.message);}
+}
 updateVoiceBtn();
 
 const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/ws`);
@@ -576,6 +606,32 @@ async def tts_endpoint(text: str, voice: str = "en-US-AvaNeural"):
         if chunk["type"] == "audio":
             audio.extend(chunk["data"])
     return Response(content=bytes(audio), media_type="audio/mpeg")
+
+from fastapi import UploadFile, File
+import tempfile
+from faster_whisper import WhisperModel
+
+_whisper_model = None
+def get_whisper():
+    global _whisper_model
+    if _whisper_model is None:
+        _whisper_model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+    return _whisper_model
+
+@app.post("/stt")
+async def stt_endpoint(audio: UploadFile = File(...)):
+    raw = await audio.read()
+    with tempfile.NamedTemporaryFile(suffix=".webm", delete=True) as tmp:
+        tmp.write(raw)
+        tmp.flush()
+        model = get_whisper()
+        segments, info = model.transcribe(tmp.name, beam_size=1, vad_filter=True)
+        segs = list(segments)
+        text = " ".join(s.text.strip() for s in segs).strip()
+        dur = max(0.3, sum(s.end - s.start for s in segs))
+        wpm = int((len(text.split()) / dur) * 60) if text else 0
+        tone = "fast/excited" if wpm > 165 else ("slow/thoughtful" if 0 < wpm < 95 else "conversational")
+        return {"text": text, "tone": tone, "wpm": wpm}
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
