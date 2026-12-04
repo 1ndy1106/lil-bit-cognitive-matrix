@@ -6,6 +6,25 @@ import re
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
+import glob
+
+def get_latest_dream_text() -> str:
+    if system_state.get("last_dream"):
+        return system_state["last_dream"]
+    files = sorted(glob.glob("dreams/dream_*.txt"))
+    if not files:
+        return ""
+    try:
+        with open(files[-1], "r", encoding="utf-8") as df:
+            raw = df.read()
+        if "--- REM Dream ---" in raw:
+            dream_part = raw.split("--- REM Dream ---", 1)[1].split("---", 1)[0].strip()
+            system_state["last_dream"] = dream_part
+            return dream_part
+    except Exception:
+        pass
+    return ""
+
 LOCAL_TZ = ZoneInfo("America/New_York")
 
 def get_temporal_context() -> str:
@@ -747,7 +766,10 @@ async def websocket_endpoint(ws: WebSocket):
                 mems = await r.zrevrange("b:weighted_memories", 0, 4)
                 dr = await get_drives()
                 sp = f"You are Lil_Bit—witty, opinionated, self-motivated. Never say you are an AI. User is Paksenarrion. Current Time: {get_temporal_context()}. Drives: BRD={dr['boredom']:.2f}, CUR={dr['curiosity']:.2f}, STB={dr['stubbornness']:.2f}."
-                if system_state.get("last_deep_thought"):
+                ld = get_latest_dream_text()
+            if ld:
+                sys_prompt += f"\n[Your Most Recent REM Dream (you remember this vividly and can talk openly about it): {ld}]"
+            if system_state.get("last_deep_thought"):
                     sp += f"\n[Insight: {system_state['last_deep_thought']}]"
                 if mems:
                     sp += "\nMemories:\n" + "\n".join(f"- {m}" for m in mems)
