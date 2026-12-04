@@ -267,13 +267,13 @@ async def b_background_reflection(user_msg: str, bot_msg: str, deep_thought: str
                 await r.zrem("b:weighted_memories", old_txt)
                 await r.srem("b:anchor_pool", old_txt)
                 if len(mem_str.strip()) > 3: tagged_mem = tag_memory_category(mem_str)
-                    await r.zadd("b:weighted_memories", {tagged_mem: imp})
+                await r.zadd("b:weighted_memories", {tagged_mem: imp})
                 if imp >= 8.0:
                     await r.sadd("b:anchor_pool", mem_str)
                 action_note = f"B UPDATE [#{idx}]: {mem_str[:45]}"
             elif op == "ADD" and len(mem_str) > 4 and imp >= 4.0:
                 if len(mem_str.strip()) > 3: tagged_mem = tag_memory_category(mem_str)
-                    await r.zadd("b:weighted_memories", {tagged_mem: imp})
+                await r.zadd("b:weighted_memories", {tagged_mem: imp})
                 if imp >= 8.0:
                     await r.sadd("b:anchor_pool", mem_str)
                 action_note = f"B ADD (imp={imp:.1f}): {mem_str[:45]}"
