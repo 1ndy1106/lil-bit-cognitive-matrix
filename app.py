@@ -157,6 +157,21 @@ def _safe_float(val, default):
 
 DREAM_LOG_FILE = "dreams.log"
 
+async def save_waking_chat():
+    await r.set("c:waking_chat", json.dumps(chat_history[-24:]))
+
+async def load_waking_chat():
+    raw = await r.get("c:waking_chat")
+    if raw:
+        try:
+            items = json.loads(raw)
+            if isinstance(items, list):
+                chat_history.clear()
+        await r.delete("c:waking_chat")
+                chat_history.extend(items[-24:])
+        except Exception:
+            pass
+
 async def get_drives() -> dict:
     b = float(await r.get("c:boredom") or 0.25)
     c = float(await r.get("c:curiosity") or 0.70)
@@ -241,6 +256,7 @@ async def b_background_reflection(user_msg: str, bot_msg: str, deep_thought: str
         return
     async with b_reflection_lock:
         await sync_file_to_redis()
+    await load_waking_chat()
         if not os.path.exists(DREAM_LOG_FILE):
             open(DREAM_LOG_FILE, "a", encoding="utf-8").close()
         current_mems = await r.zrevrange("b:weighted_memories", 0, 14, withscores=True)
@@ -815,6 +831,7 @@ async def websocket_endpoint(ws: WebSocket):
                     continue
                 lat = int((time.time() - t0) * 1000)
                 chat_history.append({"role": "assistant", "content": bot_msg})
+            await save_waking_chat()
                 await ws.send_text(json.dumps({"type": "replace_last_reply", "message": bot_msg, "temp": curr_temp}))
                 await broadcast_all({"type": "bs_event", "status": "PASS", "latency": lat, "message": f"REGENERATED at Temp={curr_temp:.2f}"})
                 if turn_counter % 4 == 0:
