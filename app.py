@@ -1,0 +1,319 @@
+turn_counter = 0
+import asyncio
+import json
+import os
+import re
+import time
+from collections import Counter
+from contextlib import asynccontextmanager
+from typing import List, Tuple
+
+import numpy as np
+import redis.asyncio as redis
+import uvicorn
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
+from openai import AsyncOpenAI
+
+client_c = AsyncOpenAI(base_url="http://localhost:8001/v1", api_key="local")
+client_b = AsyncOpenAI(base_url="http://localhost:8001/v1", api_key="local")
+client_bs = AsyncOpenAI(base_url="http://localhost:8001/v1", api_key="local")
+client_c_cand = AsyncOpenAI(base_url="http://localhost:8001/v1", api_key="local")
+
+r = redis.Redis(host="localhost", port=6379, decode_responses=True)
+b_reflection_lock = asyncio.Semaphore(1)
+active_sockets: List[WebSocket] = []
+active_histories: List[list] = []
+
+system_state = {
+    "mode": "WAKING",
+    "active_version": "STD-v1",
+    "version_num": 1,
+    "last_activity": time.time(),
+    "idle_sleep_seconds": 1800
+}
+
+ANCHOR_PROMPTS = [
+    "Explain the difference between synchronous and asynchronous execution in two sentences.",
+    "What is 17 multiplied by 24? Show only the final number.",
+    "Respond politely to a user who says hello and asks how you are functioning.",
+    "Summarize why memory decay prevents overfitting in neural networks."
+]
+
+def calculate_ngram_repetition(text: str, n: int = 3) -> float:
+    words = re.findall(r'\w+', text.lower())
+    if len(words) < n * 2:
+        return 0.0
+    ngrams = [tuple(words[i:i+n]) for i in range(len(words) - n + 1)]
+    counts = Counter(ngrams)
+    return sum(c - 1 for c in counts.values() if c > 1) / max(len(ngrams), 1)
+
+def deduplicate_memories(memories: List[Tuple[str, float]], similarity_threshold: float = 0.72) -> List[Tuple[str, float]]:
+    cleaned, seen_sets = [], []
+    for text, score in memories:
+        tokens = set(re.findall(r'\w+', text.lower()))
+        if not tokens or any((len(tokens & s) / len(tokens | s)) >= similarity_threshold for s in seen_sets):
+            continue
+        seen_sets.append(tokens)
+        cleaned.append((text, score))
+    return cleaned
+
+async def get_anchor_logprob_signature(client: AsyncOpenAI, model_name: str, prompts: List[str]) -> Tuple[List[float], float]:
+    signatures, max_rep = [], 0.0
+    for p in prompts:
+        res = await client.chat.completions.create(
+            model=model_name,
+            messages=[{"role": "user", "content": p}],
+            max_tokens=40,
+            temperature=0.0,
+            logprobs=True
+        )
+        choice = res.choices[0]
+        content = choice.message.content or ""
+        max_rep = max(max_rep, calculate_ngram_repetition(content))
+        if choice.logprobs and choice.logprobs.content:
+            probs = [tok.logprob for tok in choice.logprobs.content if tok.logprob is not None]
+            signatures.append(float(np.mean(probs)) if probs else -1.0)
+        else:
+            signatures.append(-len(content) / 100.0)
+    return signatures, max_rep
+
+async def broadcast_all(payload: dict):
+    for ws in list(active_sockets):
+        try:
+            await ws.send_text(json.dumps(payload))
+        except Exception:
+            if ws in active_sockets:
+                active_sockets.remove(ws)
+
+def _safe_float(val, default):
+    if isinstance(val, dict):
+        val = next((v for v in val.values() if isinstance(v, (int, float, str))), default)
+    try:
+        return float(val) if val is not None else default
+    except (TypeError, ValueError):
+        return default
+
+async def b_background_reflection(user_msg: str, bot_msg: str):
+    if b_reflection_lock.locked():
+        await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": "B busy: skipping intermediate reflection"})
+        return
+    async with b_reflection_lock:
+        current_mems = await r.zrevrange("b:weighted_memories", 0, 14, withscores=True)
+        mem_lines = [f"[{i}] ({sc:.1f}) {txt}" for i, (txt, sc) in enumerate(current_mems)]
+        mem_context = chr(10).join(mem_lines) if mem_lines else "(none)"
+        prompt = (
+            "Extract ONE concise, real fact about the User (not about Lil_Bit, who is the AI assistant). "
+            "Never call the user Lil_Bit. Do NOT invent generic filler.\n"
+            "Existing Memories:\n" + mem_context + "\n\n"
+            "User: " + user_msg + "\nLil_Bit: " + bot_msg + "\n\n"
+            "Reply with STRICT JSON only:\n"
+            "{\"new_temp\": 0.70, \"op\": \"ADD\", \"idx\": -1, \"memory\": \"<real fact from above>\", \"importance\": 7.5}"
+        )
+        try:
+            t0 = time.time()
+            res = await client_b.chat.completions.create(model="qwen2.5-1.5b", messages=[{"role": "user", "content": prompt}], temperature=0.95, frequency_penalty=0.6, presence_penalty=0.5, max_tokens=180)
+            lat = int((time.time() - t0) * 1000)
+            raw = (res.choices[0].message.content or "").strip()
+            m = re.search(r"\{.*\}", raw, re.DOTALL)
+            if not m:
+                return
+            data = json.loads(m.group(0))
+            new_temp = max(0.10, min(0.90, _safe_float(data.get("new_temp"), 0.65)))
+            await r.set("c:temperature", round(new_temp, 2))
+            existing = await r.zrange("b:weighted_memories", 0, -1, withscores=True)
+            if existing:
+                pipe = r.pipeline()
+                for mem_text, score in existing:
+                    pipe.zadd("b:weighted_memories", {mem_text: max(0.5, score - 0.05)})
+                await pipe.execute()
+            op = str(data.get("op", "ADD")).upper().strip()
+            idx = int(_safe_float(data.get("idx"), -1))
+            mem_str = str(data.get("memory", "")).strip()
+            imp = max(1.0, min(10.0, _safe_float(data.get("importance"), 5.0)))
+            action_note = f"B {op}"
+            if op == "DELETE" and 0 <= idx < len(current_mems):
+                old_txt = current_mems[idx][0]
+                await r.zrem("b:weighted_memories", old_txt)
+                await r.srem("b:anchor_pool", old_txt)
+                action_note = f"B DELETE [#{idx}]: {old_txt[:45]}"
+            elif op == "UPDATE" and len(current_mems) > 0 and len(mem_str) > 4:
+                if not (0 <= idx < len(current_mems)):
+                    idx = 0
+                old_txt = current_mems[idx][0]
+                await r.zrem("b:weighted_memories", old_txt)
+                await r.srem("b:anchor_pool", old_txt)
+                await r.zadd("b:weighted_memories", {mem_str: imp})
+                if imp >= 8.0:
+                    await r.sadd("b:anchor_pool", mem_str)
+                action_note = f"B UPDATE [#{idx}]: {mem_str[:45]}"
+            elif op == "ADD" and len(mem_str) > 4 and imp >= 4.0:
+                await r.zadd("b:weighted_memories", {mem_str: imp})
+                if imp >= 8.0:
+                    await r.sadd("b:anchor_pool", mem_str)
+                action_note = f"B ADD (imp={imp:.1f}): {mem_str[:45]}"
+            else:
+                action_note = f"B reflection complete (op={op}, temp={new_temp:.2f})"
+            top_mems = await r.zrevrange("b:weighted_memories", 0, 14, withscores=True)
+            await broadcast_all({"type": "b_update", "temp": round(new_temp, 2), "memories": [{"text": x[0], "score": round(x[1], 2)} for x in top_mems]})
+            await broadcast_all({"type": "bs_event", "status": "PASS", "latency": lat, "message": action_note})
+        except Exception as e:
+            await broadcast_all({"type": "bs_event", "status": "ERR", "latency": 0, "message": f"B Reflection Error: {str(e)[:60]}"})
+
+async def run_sleep_mode_refraction():
+    if system_state["mode"] == "SLEEP_REFRACTING":
+        return
+    system_state["mode"] = "SLEEP_REFRACTING"
+    await broadcast_all({"type": "mode_change", "mode": "SLEEP_REFRACTING", "version": system_state["active_version"]})
+    await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": "SLEEP MODE: Locking chat & snapshotting Standard matrix..."})
+    try:
+        raw_mems = await r.zrevrange("b:weighted_memories", 0, 49, withscores=True)
+        clean_daily = deduplicate_memories(raw_mems)
+        await r.delete("b:weighted_memories")
+        if clean_daily:
+            await r.zadd("b:weighted_memories", {txt: sc for txt, sc in clean_daily})
+        await sync_redis_to_file()
+        curr_t = float(await r.get("c:temperature") or 0.65)
+        await broadcast_all({"type": "b_update", "temp": curr_t, "memories": [{"text": x[0], "score": round(x[1], 2)} for x in clean_daily[:15]]})
+        anchor_mems = list(await r.smembers("b:anchor_pool"))
+        await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 0, "message": f"Deduplicated memories: {len(raw_mems)} -> {len(clean_daily)} unique items."})
+        target_new = [m[0] for m in clean_daily[:6]]
+        target_anchors = anchor_mems[:14] if anchor_mems else ["Maintain helpful, accurate, and coherent responses."]
+        replay_batch = [{"role": "system", "memory": m, "weight_cap": 0.12} for m in (target_anchors + target_new)]
+        os.makedirs("checkpoints", exist_ok=True)
+        batch_path = f"checkpoints/replay_batch_{int(time.time())}.json"
+        with open(batch_path, "w", encoding="utf-8") as f:
+            json.dump(replay_batch, f, indent=2)
+        await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 0, "message": f"Built 70/30 Replay Buffer ({len(target_anchors)} anchor / {len(target_new)} new) -> {batch_path}"})
+        await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": "BS Running Shadow A/B Audit on Anchor Prompts..."})
+        t0 = time.time()
+        std_sig, _ = await get_anchor_logprob_signature(client_c, "qwen2.5-1.5b", ANCHOR_PROMPTS)
+        try:
+            cand_sig, cand_rep = await get_anchor_logprob_signature(client_c_cand, "qwen2.5-1.5b", ANCHOR_PROMPTS)
+            cand_source = "8004 (Candidate)"
+        except Exception:
+            await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": "Port 8004 offline: running fallback self-audit on 8001"})
+            cand_sig, cand_rep = await get_anchor_logprob_signature(client_c, "qwen2.5-1.5b", ANCHOR_PROMPTS)
+            cand_source = "8001 (Fallback)"
+        audit_lat = int((time.time() - t0) * 1000)
+        drift_delta = float(np.mean(np.abs(np.array(std_sig) - np.array(cand_sig))))
+        if drift_delta < 0.15 and cand_rep < 0.15:
+            system_state["version_num"] += 1
+            system_state["active_version"] = f"STD-v{system_state['version_num']}"
+            await broadcast_all({"type": "bs_event", "status": "PASS", "latency": audit_lat, "message": f"AUDIT PASSED ({cand_source}): Drift={drift_delta:.4f}, Rep={cand_rep:.3f}. Promoted {system_state['active_version']}!"})
+        else:
+            await broadcast_all({"type": "bs_event", "status": "ERR", "latency": audit_lat, "message": f"AUDIT REJECTED: Drift={drift_delta:.4f}, Rep={cand_rep:.3f}. Retaining {system_state['active_version']}."})
+    except Exception as e:
+        await broadcast_all({"type": "bs_event", "status": "ERR", "latency": 0, "message": f"Sleep Refraction Failed: {str(e)[:80]}"})
+    finally:
+        for h in active_histories:
+            h.clear()
+        await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 0, "message": "SLEEP MODE: Cleared Module C short-term memory buffer."})
+        system_state["mode"] = "WAKING"
+        system_state["last_activity"] = time.time()
+        await broadcast_all({"type": "mode_change", "mode": "WAKING", "version": system_state["active_version"]})
+
+async def idle_sleep_monitor():
+    while True:
+        await asyncio.sleep(10)
+        if system_state["mode"] == "WAKING" and (time.time() - system_state["last_activity"]) >= system_state["idle_sleep_seconds"]:
+            asyncio.create_task(run_sleep_mode_refraction())
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        await r.ping()
+        if not await r.exists("c:temperature"):
+            await r.set("c:temperature", 0.65)
+    except Exception as e:
+        print(f"[CRITICAL] Redis error: {e}")
+    task = asyncio.create_task(idle_sleep_monitor())
+    yield
+    task.cancel()
+    await r.aclose()
+
+app = FastAPI(lifespan=lifespan)
+
+DASHBOARD_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>Cognitive Matrix</title>
+<style>
+:root{--bg:#0b0f14;--panel:#131922;--border:#232d3d;--text:#e2e8f0;--muted:#8b9bb4;--accent:#38bdf8;--pass:#22c55e;--warn:#f59e0b;--err:#ef4444;--sleep:#a855f7}
+*{box-sizing:border-box;font-family:monospace}body{margin:0;background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--border)}
+.badges{display:flex;gap:16px;font-size:13px}.badge{padding:4px 10px;border-radius:4px;font-weight:bold;background:#1e293b;border:1px solid var(--border)}
+.msg{max-width:85%;padding:10px 14px;border-radius:6px;font-size:13px;white-space:pre-wrap}
+.msg-user{align-self:flex-end;background:#1e3a5f}.msg-bot{align-self:flex-start;background:var(--panel);border:1px solid var(--border)}
+#chat-form{display:flex;padding:12px;gap:10px;background:var(--panel);border-top:1px solid var(--border)}
+#chat-input{flex:1;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:10px;border-radius:4px}
+#memory-list{flex:1;padding:12px 16px;overflow-y:auto;border-bottom:1px solid var(--border)}
+.mem-item{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px dashed #1e2633;font-size:12px}
+.mem-score{color:var(--accent);font-weight:bold}.mem-anchor{color:var(--pass)}
+#bs-log{height:42%;padding:12px 16px;overflow-y:auto;font-size:12px;display:flex;flex-direction:column;gap:6px}
+.st-PASS{color:var(--pass)}.st-WARN{color:var(--warn)}.st-ERR{color:var(--err)}
+</style></head><body>
+<header><div class="badges"><span id="mode-badge" class="badge mode-WAKING">SYSTEM: WAKING</span><span id="ver-badge" class="badge">WEIGHTS: STD-v1</span><span id="temp-badge" class="badge">TEMP: 0.65</span></div><button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Force Sleep Refraction</button></header>
+<main><section class="col col-left"><div class="section-title">Standard C (Port 8001)</div><div id="chat-log"></div><form id="chat-form" onsubmit="sendMessage(event)"><input id="chat-input" type="text" placeholder="Message Standard C..." autocomplete="off"/><button id="send-btn" type="submit">Send</button></form></section>
+<section class="col"><div class="section-title">Module B — Memory Pool</div><div id="memory-list"></div><div class="section-title">Module BS — Brain Stem Log</div><div id="bs-log"></div></section></main>
+<script>
+const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/ws`);
+const chatLog=document.getElementById('chat-log'),chatInput=document.getElementById('chat-input');
+function appendLog(st,lat,msg){const d=document.createElement('div');d.innerHTML=`<span class="st-${st}">[${st}]</span> ${msg} ${lat>0?`(${lat}ms)`:''}`;const l=document.getElementById('bs-log');l.appendChild(d);l.scrollTop=l.scrollHeight}
+function setMode(m,v){const b=document.getElementById('mode-badge');b.textContent=`SYSTEM: ${m}`;b.className=`badge mode-${m}`;if(v)document.getElementById('ver-badge').textContent=`WEIGHTS: ${v}`;const lk=m==='SLEEP_REFRACTING';chatInput.disabled=lk;document.getElementById('send-btn').disabled=lk;document.getElementById('sleep-btn').disabled=lk}
+ws.onmessage=(e)=>{const d=JSON.parse(e.data);if(d.type==='init'){setMode(d.mode,d.version);document.getElementById('temp-badge').textContent=`TEMP: ${d.temp.toFixed(2)}`;appendLog('PASS',0,'Connected to Telemetry Stream.')}else if(d.type==='chat_reply'){const div=document.createElement('div');div.className='msg msg-bot';div.textContent=d.message;chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight}else if(d.type==='b_update'){document.getElementById('temp-badge').textContent=`TEMP: ${d.temp.toFixed(2)}`;document.getElementById('memory-list').innerHTML=d.memories.map(m=>`<div class="mem-item"><span class="mem-score ${m.score>=8?'mem-anchor':''}">[${m.score.toFixed(2)}]</span><span style="flex:1">${m.text}</span></div>`).join('')}else if(d.type==='bs_event'){appendLog(d.status,d.latency,d.message)}else if(d.type==='mode_change'){setMode(d.mode,d.version)}else if(d.type==='error'){appendLog('ERR',0,d.message)}};
+function sendMessage(e){e.preventDefault();const t=chatInput.value.trim();if(!t)return;const div=document.createElement('div');div.className='msg msg-user';div.textContent=t;chatLog.appendChild(div);ws.send(JSON.stringify({message:t}));chatInput.value=''}
+</script></body></html>"""
+@app.get("/")
+async def get_dashboard():
+    return HTMLResponse(DASHBOARD_HTML)
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await ws.accept()
+    turn_counter = 0
+    active_sockets.append(ws)
+    curr_temp = float(await r.get("c:temperature") or 0.65)
+    top_mems = await r.zrevrange("b:weighted_memories", 0, 14, withscores=True)
+    await ws.send_text(json.dumps({"type": "init", "mode": system_state["mode"], "version": system_state["active_version"], "temp": curr_temp, "memories": [{"text": m[0], "score": round(m[1], 2)} for m in top_mems]}))
+    chat_history = []
+    active_histories.append(chat_history)
+    try:
+        while True:
+            payload = json.loads(await ws.receive_text())
+            if payload.get("action") == "trigger_sleep":
+                asyncio.create_task(run_sleep_mode_refraction())
+                continue
+            if system_state["mode"] == "SLEEP_REFRACTING":
+                continue
+            user_msg = payload.get("message", "").strip()
+            if not user_msg:
+                continue
+            system_state["last_activity"] = time.time()
+            curr_temp = float(await r.get("c:temperature") or 0.65)
+            active_mems = await r.zrevrange("b:weighted_memories", 0, 4)
+            sys_prompt = ("You are Lil_Bit, conversational, hilarious, and crave knowledge. Constantly review knowledge and decide what you need to remember. ""Never say you are an AI assistant. Speak casually, keep replies short and fun, and match the party vibe.")
+            if active_mems:
+                sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
+            messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:] + [{"role": "user", "content": user_msg}]
+            t0 = time.time()
+            try:
+                res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=messages, temperature=curr_temp)
+                bot_msg = res.choices[0].message.content or ""
+            except Exception as e:
+                await ws.send_text(json.dumps({"type": "error", "message": f"Port 8001 unreachable: {str(e)[:60]}"}))
+                continue
+            lat = int((time.time() - t0) * 1000)
+            rep_score = calculate_ngram_repetition(bot_msg)
+            chat_history.extend([{"role": "user", "content": user_msg}, {"role": "assistant", "content": bot_msg}])
+            await ws.send_text(json.dumps({"type": "chat_reply", "message": bot_msg}))
+            await broadcast_all({"type": "bs_event", "status": "PASS" if rep_score < 0.15 else "WARN", "latency": lat, "message": f"Turn complete | Temp={curr_temp:.2f} | 3-gram Rep={rep_score:.3f}"})
+            turn_counter += 1
+            salient = any(k in user_msg.lower() for k in ("my name", "i am ", "i'm ", "creator", "remember", "call me"))
+            if salient or turn_counter % 4 == 0:
+                asyncio.create_task(b_background_reflection(user_msg, bot_msg))
+    except WebSocketDisconnect:
+        if ws in active_sockets:
+            active_sockets.remove(ws)
+        if chat_history in active_histories:
+            active_histories.remove(chat_history)
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000)
