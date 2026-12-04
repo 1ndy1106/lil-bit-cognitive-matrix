@@ -307,6 +307,7 @@ async def run_sleep_mode_refraction():
                 "You are NOT a passive assistant; initiate the conversation with Paksenarrion right away based on your top waking drive or curiosity. "
                 "Never say you are an AI. Keep it casual, punchy, and natural."
             )
+            wake_sys += f"\nCurrent Time: {get_temporal_context()}."
             if wake_mems:
                 wake_sys += "\nMemories & Active Drives:\n" + "\n".join(f"- {m}" for m in wake_mems)
             w_res = await client_c.chat.completions.create(
@@ -608,6 +609,9 @@ async def websocket_endpoint(ws: WebSocket):
                 sys_prompt += " You are getting visibly bored—abruptly change the subject or challenge Paksenarrion to something weird."
             if drives["stubbornness"] >= 0.65:
                 sys_prompt += " You feel stubborn right now—playfully push back and defend your opinion."
+            sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)."
+            if system_state.get("last_deep_thought"):
+                sys_prompt += f"\n[Insight: {system_state['last_deep_thought']}]"
             if active_mems:
                 sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
             messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:] + [{"role": "user", "content": user_msg}]
