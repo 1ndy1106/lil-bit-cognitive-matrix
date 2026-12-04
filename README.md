@@ -44,3 +44,12 @@ A persistent, self-motivated AI architecture built around a tri-module cognitive
 * **Model Upgrade:** Drop-in swap to an `8B–70B` local model on dedicated GPU hardware via the OpenAI-compatible `localhost:8001` endpoint.
 * **Vision Plugin:** Scene-caption worker feeding visual observations directly into `b:weighted_memories`.
 * **Voice Plugin:** Real-time STT/TTS bridge connected to the `/ws` WebSocket stream.
+
+---
+
+## Next Session Additions (Planned)
+
+1. **Live Timestamps & Temporal Awareness:** Inject real-time clock, time-of-day context, and elapsed time since last interaction into Module C and memory tags so Lil_Bit tracks time across sessions.
+2. **"Continue" Action:** UI button allowing Lil_Bit to seamlessly extend her previous thought or keep speaking unprompted.
+3. **Two-Way Voice Integration:** Web Speech API (STT/TTS) in the mobile UI for immediate hands-free chat, upgradable to local Whisper + Kokoro/Piper on dedicated hardware.
+4. **Smarter Memory Curation & Creation:** Typed memory tags (`[FACT]`, `[DRIVE]`, `[SELF]`, `[EVENT]`), semantic merging during BS sleep consolidation, and cold-storage archiving (`memories_archive.txt`).
