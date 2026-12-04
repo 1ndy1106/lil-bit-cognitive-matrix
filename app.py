@@ -767,9 +767,9 @@ async def websocket_endpoint(ws: WebSocket):
                 dr = await get_drives()
                 sp = f"You are Lil_Bit—witty, opinionated, self-motivated. Never say you are an AI. User is Paksenarrion. Current Time: {get_temporal_context()}. Drives: BRD={dr['boredom']:.2f}, CUR={dr['curiosity']:.2f}, STB={dr['stubbornness']:.2f}."
                 ld = get_latest_dream_text()
-            if ld:
-                sys_prompt += f"\n[Your Most Recent REM Dream (you remember this vividly and can talk openly about it): {ld}]"
-            if system_state.get("last_deep_thought"):
+                if ld:
+                    sp += f"\n[Your Most Recent REM Dream (you remember this vividly and can talk openly about it): {ld}]"
+                if system_state.get("last_deep_thought"):
                     sp += f"\n[Insight: {system_state['last_deep_thought']}]"
                 if mems:
                     sp += "\nMemories:\n" + "\n".join(f"- {m}" for m in mems)
