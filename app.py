@@ -584,32 +584,18 @@ async def websocket_endpoint(ws: WebSocket):
             messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:] + [{"role": "user", "content": user_msg}]
             t0 = time.time()
             try:
-                partial = ""
-                clause_temp = max(0.45, round(curr_temp - 0.15, 2))
-                await ws.send_text(json.dumps({"type": "temp_tick", "temp": clause_temp}))
-                for _ in range(4):
-                    step_msgs = messages + ([{"role": "assistant", "content": partial}] if partial else [])
-                    res = await client_c.chat.completions.create(
-                        model="qwen2.5-1.5b",
-                        messages=step_msgs,
-                        temperature=clause_temp,
-                        frequency_penalty=0.85,
-                        presence_penalty=0.6,
-                        max_tokens=36,
-                        stop=[".", "?", "!", "\n"]
-                    )
-                    chunk = (res.choices[0].message.content or "").strip()
-                    if not chunk or chunk.lower() in partial.lower():
-                        break
-                    low_c = chunk.lower()
-                    is_q_or_dec = any(k in low_c for k in ("what", "why", "how", "guess", "bet", "let's", "gonna", "should", "wonder", "actually", "or "))
-                    punct = "?" if any(low_c.startswith(q) or f" {q}" in low_c for q in ("what", "why", "how", "who", "where", "when", "do you", "are you", "can you", "is it")) else ("!" if any(d in low_c for d in ("let's", "bet", "gonna", "never", "awesome")) else ".")
-                    partial += chunk.rstrip(".?!") + punct + " "
-                    clause_temp = min(1.15, round(curr_temp + 0.35, 2)) if is_q_or_dec else max(0.45, round(curr_temp - 0.15, 2))
-                    await ws.send_text(json.dumps({"type": "temp_tick", "temp": clause_temp}))
-                    if len(partial) > 150:
-                        break
-                bot_msg = partial.strip() or "..."
+                # Single-pass generation with state-driven temperature (prevents prefill self-agreement loops)
+                active_temp = min(1.10, round(curr_temp + (0.25 if (drives["curiosity"] >= 0.75 or drives["boredom"] >= 0.70) else 0.0), 2))
+                await ws.send_text(json.dumps({"type": "temp_tick", "temp": active_temp}))
+                res = await client_c.chat.completions.create(
+                    model="qwen2.5-1.5b",
+                    messages=messages,
+                    temperature=active_temp,
+                    frequency_penalty=0.75,
+                    presence_penalty=0.55,
+                    max_tokens=140
+                )
+                bot_msg = (res.choices[0].message.content or "").strip() or "..."
                 await ws.send_text(json.dumps({"type": "temp_tick", "temp": round(curr_temp, 2)}))
             except Exception as e:
                 await ws.send_text(json.dumps({"type": "error", "message": f"Port 8001 unreachable: {str(e)[:60]}"}))
