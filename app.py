@@ -4,6 +4,35 @@ import json
 import os
 import re
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+LOCAL_TZ = ZoneInfo("America/New_York")
+
+def get_temporal_context() -> str:
+    now = datetime.now(LOCAL_TZ)
+    hr = now.hour
+    p = "late night" if hr < 5 else ("early morning" if hr < 9 else ("morning" if hr < 12 else ("afternoon" if hr < 17 else "evening")))
+    la = system_state.get("last_activity")
+    el = int(time.time() - la) if la else 0
+    gap = f"{el}s ago" if el < 60 else (f"{el//60}m ago" if el < 3600 else f"{el//3600}h ago")
+    return f"{now.strftime('%A, %b %d, %Y %I:%M %p %Z')} ({p}; last msg {gap})"
+
+async def post_reply_deep_thought(u: str, b: str, t: float, run_b: bool = False):
+    try:
+        dt = min(1.15, round(t + 0.35, 2))
+        t0 = time.time()
+        pr = f"Lil_Bit private subconscious (T={dt}). Paksenarrion: \"{u}\" | Spoken: \"{b}\". In 1-2 honest sentences, what went unsaid or what deeper angle do you notice?"
+        res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=[{"role": "user", "content": pr}], temperature=dt, frequency_penalty=0.75, max_tokens=90)
+        txt = (res.choices[0].message.content or "").strip()
+        if txt:
+            system_state["last_deep_thought"] = txt
+            await broadcast_all({"type": "bs_event", "status": "PASS", "latency": int((time.time()-t0)*1000), "message": f"DEEP THOUGHT (T={dt:.2f}): {txt}"})
+        if run_b:
+            await b_background_reflection(u, b, txt)
+    except Exception:
+        if run_b:
+            await b_background_reflection(u, b, "")
+
 from collections import Counter
 from contextlib import asynccontextmanager
 from typing import List, Tuple
