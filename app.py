@@ -353,32 +353,142 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-DASHBOARD_HTML = """<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>Cognitive Matrix</title>
+DASHBOARD_HTML = """<!DOCTYPE html><html><head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<title>Lil_Bit — Cognitive Matrix</title>
 <style>
 :root{--bg:#0b0f14;--panel:#131922;--border:#232d3d;--text:#e2e8f0;--muted:#8b9bb4;--accent:#38bdf8;--pass:#22c55e;--warn:#f59e0b;--err:#ef4444;--sleep:#a855f7}
-*{box-sizing:border-box;font-family:monospace}body{margin:0;background:var(--bg);color:var(--text);height:100vh;display:flex;flex-direction:column}
-header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--border)}
-.badges{display:flex;gap:16px;font-size:13px}.badge{padding:4px 10px;border-radius:4px;font-weight:bold;background:#1e293b;border:1px solid var(--border)}
-.msg{max-width:85%;padding:10px 14px;border-radius:6px;font-size:13px;white-space:pre-wrap}
-.msg-user{align-self:flex-end;background:#1e3a5f}.msg-bot{align-self:flex-start;background:var(--panel);border:1px solid var(--border)}
-#chat-form{display:flex;padding:12px;gap:10px;background:var(--panel);border-top:1px solid var(--border)}
-#chat-input{flex:1;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:10px;border-radius:4px}
-#memory-list{flex:1;padding:12px 16px;overflow-y:auto;border-bottom:1px solid var(--border)}
-.mem-item{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px dashed #1e2633;font-size:12px}
-.mem-score{color:var(--accent);font-weight:bold}.mem-anchor{color:var(--pass)}
-#bs-log{height:42%;padding:12px 16px;overflow-y:auto;font-size:12px;display:flex;flex-direction:column;gap:6px}
+*{box-sizing:border-box;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--border);flex-shrink:0}
+.badges{display:flex;flex-wrap:wrap;gap:6px;font-size:11px;align-items:center}
+.badge{padding:4px 8px;border-radius:6px;font-weight:bold;background:#1e293b;border:1px solid var(--border);white-space:nowrap}
+.mode-SLEEP_REFRACTING{border-color:var(--sleep);color:var(--sleep)}
+.mode-WAKING{border-color:var(--pass);color:var(--pass)}
+#sleep-btn{background:#1e293b;color:var(--text);border:1px solid var(--accent);padding:7px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;white-space:nowrap}
+#sleep-btn:disabled{opacity:0.45;cursor:not-allowed}
+#mobile-tabs{display:none;background:var(--panel);border-bottom:1px solid var(--border);flex-shrink:0}
+.tab-btn{flex:1;padding:10px 6px;background:none;border:none;border-bottom:2px solid transparent;color:var(--muted);font-size:12px;font-weight:bold;cursor:pointer}
+.tab-btn.active{color:var(--accent);border-bottom-color:var(--accent);background:rgba(56,189,248,0.06)}
+main{flex:1;display:flex;overflow:hidden;min-height:0}
+.col{flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.col-left{border-right:1px solid var(--border)}
+.section-title{padding:8px 14px;font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted);background:#0f141c;border-bottom:1px solid var(--border);flex-shrink:0}
+#chat-log{flex:1;padding:14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;-webkit-overflow-scrolling:touch}
+.msg{max-width:85%;padding:10px 14px;border-radius:12px;font-size:14px;line-height:1.45;white-space:pre-wrap;word-wrap:break-word}
+.msg-user{align-self:flex-end;background:#1e3a5f;border-bottom-right-radius:3px}
+.msg-bot{align-self:flex-start;background:var(--panel);border:1px solid var(--border);border-bottom-left-radius:3px}
+#chat-form{display:flex;padding:10px;gap:8px;background:var(--panel);border-top:1px solid var(--border);flex-shrink:0}
+#chat-input{flex:1;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:11px 12px;border-radius:8px;font-size:16px;min-width:0}
+#chat-input:focus{outline:none;border-color:var(--accent)}
+#send-btn{background:var(--accent);color:#0b0f14;border:none;padding:0 16px;border-radius:8px;font-weight:bold;font-size:14px;cursor:pointer;flex-shrink:0}
+#send-btn:disabled{opacity:0.45}
+#memory-list{flex:1;padding:12px 14px;overflow-y:auto;border-bottom:1px solid var(--border);-webkit-overflow-scrolling:touch}
+.mem-item{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px dashed #1e2633;font-size:13px;line-height:1.4}
+.mem-score{color:var(--accent);font-weight:bold;flex-shrink:0}.mem-anchor{color:var(--pass)}
+#bs-log{height:44%;padding:12px 14px;overflow-y:auto;font-size:12px;line-height:1.45;display:flex;flex-direction:column;gap:6px;-webkit-overflow-scrolling:touch}
 .st-PASS{color:var(--pass)}.st-WARN{color:var(--warn)}.st-ERR{color:var(--err)}
+@media (max-width: 768px){
+  #mobile-tabs{display:flex}
+  .col-left{border-right:none}
+  .col{display:none}
+  .col.mobile-active{display:flex}
+  .msg{max-width:90%}
+  #bs-log{height:48%}
+}
 </style></head><body>
-<header><div class="badges"><span id="mode-badge" class="badge mode-WAKING">SYSTEM: WAKING</span><span id="ver-badge" class="badge">WEIGHTS: STD-v1</span><span id="temp-badge" class="badge">TEMP: 0.65</span><span id="drives-badge" class="badge">BRD: 0.25 | CUR: 0.70 | STB: 0.30</span></div><button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Force Sleep Refraction</button></header>
-<main><section class="col col-left"><div class="section-title">Standard C (Port 8001)</div><div id="chat-log"></div><form id="chat-form" onsubmit="sendMessage(event)"><input id="chat-input" type="text" placeholder="Message Standard C..." autocomplete="off"/><button id="send-btn" type="submit">Send</button></form></section>
-<section class="col"><div class="section-title">Module B — Memory Pool</div><div id="memory-list"></div><div class="section-title">Module BS — Brain Stem Log</div><div id="bs-log"></div></section></main>
+<header>
+  <div class="badges">
+    <span id="mode-badge" class="badge mode-WAKING">WAKING</span>
+    <span id="ver-badge" class="badge">STD-v1</span>
+    <span id="temp-badge" class="badge">T: 0.65</span>
+    <span id="drives-badge" class="badge">BRD: 0.25 | CUR: 0.70 | STB: 0.30</span>
+  </div>
+  <button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Sleep</button>
+</header>
+<nav id="mobile-tabs">
+  <button class="tab-btn active" onclick="switchTab('chat', this)">Chat</button>
+  <button class="tab-btn" id="tab-mem" onclick="switchTab('right', this)">Memory &amp; BS</button>
+</nav>
+<main>
+  <section id="panel-chat" class="col col-left mobile-active">
+    <div class="section-title">Lil_Bit — Active Consciousness</div>
+    <div id="chat-log"></div>
+    <form id="chat-form" onsubmit="sendMessage(event)">
+      <input id="chat-input" type="text" placeholder="Talk to Lil_Bit..." autocomplete="off"/>
+      <button id="send-btn" type="submit">Send</button>
+    </form>
+  </section>
+  <section id="panel-right" class="col">
+    <div class="section-title">Module B — Long-Term Memory Pool</div>
+    <div id="memory-list"></div>
+    <div class="section-title">Module BS — Brain Stem &amp; REM Log</div>
+    <div id="bs-log"></div>
+  </section>
+</main>
 <script>
 const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/ws`);
 const chatLog=document.getElementById('chat-log'),chatInput=document.getElementById('chat-input');
-function appendLog(st,lat,msg){const d=document.createElement('div');d.innerHTML=`<span class="st-${st}">[${st}]</span> ${msg} ${lat>0?`(${lat}ms)`:''}`;const l=document.getElementById('bs-log');l.appendChild(d);l.scrollTop=l.scrollHeight}
-function setMode(m,v){const b=document.getElementById('mode-badge');b.textContent=`SYSTEM: ${m}`;b.className=`badge mode-${m}`;if(v)document.getElementById('ver-badge').textContent=`WEIGHTS: ${v}`;const lk=m==='SLEEP_REFRACTING';chatInput.disabled=lk;document.getElementById('send-btn').disabled=lk;document.getElementById('sleep-btn').disabled=lk}
-ws.onmessage=(e)=>{const d=JSON.parse(e.data);if(d.type==='init'){setMode(d.mode,d.version);document.getElementById('temp-badge').textContent=`TEMP: ${d.temp.toFixed(2)}`;if(d.drives)document.getElementById('drives-badge').textContent=`BRD: ${d.drives.boredom.toFixed(2)} | CUR: ${d.drives.curiosity.toFixed(2)} | STB: ${d.drives.stubbornness.toFixed(2)}`;appendLog('PASS',0,'Connected to Telemetry Stream.')}else if(d.type==='clear_chat'){chatLog.innerHTML='';chatInput.value='';}else if(d.type==='chat_reply'){const div=document.createElement('div');div.className='msg msg-bot';div.textContent=d.message;chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight}else if(d.type==='drives_update'){document.getElementById('drives-badge').textContent=`BRD: ${d.drives.boredom.toFixed(2)} | CUR: ${d.drives.curiosity.toFixed(2)} | STB: ${d.drives.stubbornness.toFixed(2)}`;}else if(d.type==='b_update'){document.getElementById('temp-badge').textContent=`TEMP: ${d.temp.toFixed(2)}`;document.getElementById('memory-list').innerHTML=d.memories.map(m=>`<div class="mem-item"><span class="mem-score ${m.score>=8?'mem-anchor':''}">[${m.score.toFixed(2)}]</span><span style="flex:1">${m.text}</span></div>`).join('')}else if(d.type==='bs_event'){appendLog(d.status,d.latency,d.message)}else if(d.type==='mode_change'){setMode(d.mode,d.version)}else if(d.type==='error'){appendLog('ERR',0,d.message)}};
-function sendMessage(e){e.preventDefault();const t=chatInput.value.trim();if(!t)return;const div=document.createElement('div');div.className='msg msg-user';div.textContent=t;chatLog.appendChild(div);ws.send(JSON.stringify({message:t}));chatInput.value=''}
+function switchTab(which,btn){
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('panel-chat').classList.toggle('mobile-active',which==='chat');
+  document.getElementById('panel-right').classList.toggle('mobile-active',which==='right');
+  if(which==='right')document.getElementById('tab-mem').textContent='Memory & BS';
+}
+function sendMessage(e){
+  e.preventDefault();
+  const txt=chatInput.value.trim();
+  if(!txt)return;
+  const div=document.createElement('div');div.className='msg msg-user';div.textContent=txt;
+  chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;
+  ws.send(JSON.stringify({message:txt}));
+  chatInput.value='';
+}
+function appendLog(st,lat,msg){
+  const d=document.createElement('div');
+  d.innerHTML=`<span class="st-${st}">[${st}]</span> ${msg} ${lat>0?`(${lat}ms)`:``}`;
+  const l=document.getElementById('bs-log');l.appendChild(d);l.scrollTop=l.scrollHeight;
+}
+function renderMems(mems){
+  document.getElementById('memory-list').innerHTML=(mems||[]).map(m=>`<div class="mem-item"><span class="mem-score ${m.score>=8?'mem-anchor':''}">[${m.score.toFixed(2)}]</span><span style="flex:1">${m.text}</span></div>`).join('');
+}
+function setMode(m,v){
+  const b=document.getElementById('mode-badge');
+  b.textContent=m==='SLEEP_REFRACTING'?'SLEEPING':m;
+  b.className=`badge mode-${m}`;
+  if(v)document.getElementById('ver-badge').textContent=v;
+  const lk=m==='SLEEP_REFRACTING';
+  chatInput.disabled=lk;document.getElementById('send-btn').disabled=lk;document.getElementById('sleep-btn').disabled=lk;
+}
+ws.onmessage=(e)=>{
+  const d=JSON.parse(e.data);
+  if(d.type==='init'){
+    setMode(d.mode,d.version);
+    document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
+    if(d.drives)document.getElementById('drives-badge').textContent=`BRD: ${d.drives.boredom.toFixed(2)} | CUR: ${d.drives.curiosity.toFixed(2)} | STB: ${d.drives.stubbornness.toFixed(2)}`;
+    renderMems(d.memories);
+    appendLog('PASS',0,'Connected to Telemetry Stream.');
+  }else if(d.type==='clear_chat'){
+    chatLog.innerHTML='';chatInput.value='';
+  }else if(d.type==='chat_reply'){
+    const div=document.createElement('div');div.className='msg msg-bot';div.textContent=d.message;
+    chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;
+  }else if(d.type==='drives_update'){
+    document.getElementById('drives-badge').textContent=`BRD: ${d.drives.boredom.toFixed(2)} | CUR: ${d.drives.curiosity.toFixed(2)} | STB: ${d.drives.stubbornness.toFixed(2)}`;
+  }else if(d.type==='b_update'){
+    document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
+    renderMems(d.memories);
+    if(!document.getElementById('panel-right').classList.contains('mobile-active'))document.getElementById('tab-mem').textContent='Memory & BS •';
+  }else if(d.type==='bs_event'){
+    appendLog(d.status,d.latency,d.message);
+  }else if(d.type==='mode_change'){
+    setMode(d.mode,d.version);
+  }else if(d.type==='error'){
+    appendLog('ERR',0,d.message);
+  }
+};
 </script></body></html>"""
 @app.get("/")
 async def get_dashboard():
