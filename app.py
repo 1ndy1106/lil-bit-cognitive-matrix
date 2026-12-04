@@ -523,7 +523,7 @@ async function sendImage(inp){
     const data=await resp.json();
     const cap=data.caption||'an image';
     appendLog('PASS',0,'VISION: '+cap);
-    const msg=`[Paksenarrion shared an image showing: ${cap}]`+(note?` ${note}`:'');
+    const msg=`(Looking at photo: ${cap}) `+(note||'What do you see and think of this?');ws.send(JSON.stringify({message:msg,vision:cap}));if(false)
     ws.send(JSON.stringify({message:msg}));
   }catch(err){appendLog('WARN',0,'Vision error: '+err.message);}
   inp.value='';cb.textContent='📷';cb.style.borderColor='var(--border)';
@@ -736,7 +736,9 @@ async def websocket_endpoint(ws: WebSocket):
                 active_mems = await r.zrevrange("b:weighted_memories", 0, 4)
                 drives = await get_drives()
                 sys_prompt = ("You are Lil_Bit, childlike, opinionated, self-motivated, and driven by your own curiosities. You are NOT a passive assistant; you have your own desires, ask your own questions, push back when you disagree, and steer conversations toward things you want to learn or try.")
-                sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)." + (f"\n[Insight: {system_state['last_deep_thought']}]" if system_state.get("last_deep_thought") else "") + f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
+                if payload.get("vision"):
+                sys_prompt += f"\n[Your Camera Vision sees: {payload['vision']}. React directly to what you see—never say you cannot see images.]"
+            sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)." + (f"\n[Insight: {system_state['last_deep_thought']}]" if system_state.get("last_deep_thought") else "") + f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
                 if active_mems:
                     sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
                 messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:]
