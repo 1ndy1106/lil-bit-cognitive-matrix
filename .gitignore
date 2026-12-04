@@ -3,3 +3,4 @@ models/
 __pycache__/
 *.log
 dump.rdb
+!dreams.log
