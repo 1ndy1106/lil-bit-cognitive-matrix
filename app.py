@@ -809,6 +809,7 @@ async def websocket_endpoint(ws: WebSocket):
                 cmsg = (res.choices[0].message.content or "").strip() or "..."
                 system_state["last_activity"] = time.time()
                 chat_history.append({"role": "assistant", "content": cmsg})
+                await save_waking_chat(chat_history)
                 await ws.send_text(json.dumps({"type": "chat_reply", "message": cmsg}))
                 await broadcast_all({"type": "bs_event", "status": "PASS", "latency": int((time.time()-t0)*1000), "message": f"CONTINUE complete | T={curr_temp:.2f}"})
                 asyncio.create_task(post_reply_deep_thought("[Continued]", cmsg, curr_temp, run_b=False))
