@@ -54,3 +54,17 @@ A persistent, self-motivated AI architecture built around a tri-module cognitive
 3. **Two-Way Voice Integration:** Web Speech API (STT/TTS) in the mobile UI for immediate hands-free chat, upgradable to local Whisper + Kokoro/Piper on dedicated hardware.
 4. **Smarter Memory Curation & Creation:** Typed memory tags (`[FACT]`, `[DRIVE]`, `[SELF]`, `[EVENT]`), semantic merging during BS sleep consolidation, and cold-storage archiving (`memories_archive.txt`).
 5. **Hidden High-Temperature Post-Reply Deep Thought (Module C):** After sending her fast visible reply, run a second hidden, high-temperature internal reflection pass (`T + 0.35`) not shown in the chat UI—feeding deeper lateral insights into her next turn's context and Module B's memory sweeps.
+
+---
+
+## Hierarchical Memory & BS Matrix Quality Control (`v3.2`)
+
+1. **4-Tier Memory Flow (`C -> B2 -> B -> BS`):**
+   - **Module C (`c:waking_chat`):** Immediate working dialogue (`chat_history[-8:]`), persisted across soft refreshes until sleep.
+   - **Module B2 (`b2:waking_episodic`):** Hidden rolling episodic buffer summarizing earlier turns from the same day without bloating Module C's context window; wipes clean on sleep.
+   - **Module B (`memories.txt` / `memories_archive.txt`):** Typed long-term anchors (`[FACT]`, `[DRIVE]`, `[SELF]`, `[VISION]`) with automatic cold-storage archiving for faded memories (`< 3.5`).
+   - **Module BS (`dreams/` & `training_data/`):** Audits memory matrices during sleep, synthesizes high-temperature REM dreams, and exports quality-controlled self-training datasets (`training_data/train_ready_*.jsonl`).
+
+2. **Nightly QLoRA Self-Training Pipeline (Dedicated GPU Rig):**
+   - **BS Matrix QC Gate:** Strips base-model leaks, identity drift, and corporate assistant prose before writing ChatML pairs tagged with live `Dopamine`, `B2` episodic context, and `DEEP THOUGHT` insights.
+   - **LoRA Adapter Consolidation & Regression Check:** Fine-tunes a lightweight LoRA adapter on `training_data/train_ready_*.jsonl` while sleeping (`--lora` hot-swap in `llama.cpp`), running BS identity/recall probes before waking so Lil_Bit's actual neural weights evolve continuously across hardware upgrades.

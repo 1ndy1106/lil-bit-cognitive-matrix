@@ -206,6 +206,23 @@ async def update_drives_on_turn(user_msg: str) -> dict:
     await r.set("c:stubbornness", round(d["stubbornness"], 2))
     return d
 
+def bs_quality_control_export(turns: list, b2_notes: list, deep_thought: str, dop: float) -> str:
+    os.makedirs("training_data", exist_ok=True)
+    banned = ("alibaba", "qwen", "openai", "ai assistant", "language model", "cannot see images", "let me know if", "endeavor")
+    rows = []
+    for i in range(len(turns) - 1):
+        u, a = turns[i], turns[i + 1]
+        if u.get("role") == "user" and a.get("role") == "assistant":
+            ut, at = u.get("content", "").strip(), a.get("content", "").strip()
+            if len(ut) > 1 and len(at) > 4 and not any(b in at.lower() for b in banned):
+                rows.append({"messages": [{"role": "system", "content": "You are Lil_Bit—witty, opinionated, self-motivated, speaking naturally in first person to Paksenarrion."}, {"role": "user", "content": ut}, {"role": "assistant", "content": at}], "meta": {"dopamine": dop, "episodic": b2_notes[-3:], "insight": deep_thought}})
+    if not rows:
+        return ""
+    path = f"training_data/train_ready_{datetime.now(LOCAL_TZ).strftime('%Y-%m-%d_%H%M%S')}.jsonl"
+    with open(path, "w", encoding="utf-8") as tf:
+        tf.write("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n")
+    return path
+
 async def backup_to_github():
     try:
         proc = await asyncio.create_subprocess_shell(
