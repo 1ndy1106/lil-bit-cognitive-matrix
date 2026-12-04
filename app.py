@@ -94,6 +94,49 @@ def _safe_float(val, default):
     except (TypeError, ValueError):
         return default
 
+
+DREAM_LOG_FILE = "dreams.log"
+
+async def get_drives() -> dict:
+    b = float(await r.get("c:boredom") or 0.25)
+    c = float(await r.get("c:curiosity") or 0.70)
+    s = float(await r.get("c:stubbornness") or 0.30)
+    return {"boredom": round(b, 2), "curiosity": round(c, 2), "stubbornness": round(s, 2)}
+
+async def update_drives_on_turn(user_msg: str) -> dict:
+    d = await get_drives()
+    low = user_msg.lower()
+    if any(w in low for w in ("no", "wrong", "stop", "dumb", "goober", "bitch", "swear", "not ", "didnt", "didn't")):
+        d["stubbornness"] = min(1.0, d["stubbornness"] + 0.18)
+        d["boredom"] = max(0.0, d["boredom"] - 0.05)
+    elif "?" in user_msg or any(w in low for w in ("why", "how", "what", "guess", "game", "story", "dream", "remember")):
+        d["curiosity"] = min(1.0, d["curiosity"] + 0.12)
+        d["boredom"] = max(0.0, d["boredom"] - 0.15)
+    else:
+        d["boredom"] = min(1.0, d["boredom"] + 0.09)
+        d["curiosity"] = max(0.1, d["curiosity"] - 0.04)
+    d["stubbornness"] = max(0.1, d["stubbornness"] - 0.03)
+    await r.set("c:boredom", round(d["boredom"], 2))
+    await r.set("c:curiosity", round(d["curiosity"], 2))
+    await r.set("c:stubbornness", round(d["stubbornness"], 2))
+    return d
+
+async def backup_to_github():
+    try:
+        proc = await asyncio.create_subprocess_shell(
+            "touch memories.txt dreams.log && git add memories.txt dreams.log && git diff --cached --quiet || (git commit -m 'Sleep snapshot' && git push origin main)",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
+        )
+        _, stderr = await proc.communicate()
+        if proc.returncode == 0:
+            await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 0, "message": "GITHUB SYNC: Pushed memories.txt & dreams.log to origin/main."})
+        else:
+            err = stderr.decode().strip()[:60]
+            await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": f"GITHUB SYNC skipped: {err}"})
+    except Exception as ge:
+        await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": f"GITHUB SYNC error: {str(ge)[:50]}"})
+
 MEMORY_FILE = "memories.txt"
 
 async def sync_file_to_redis():
@@ -116,7 +159,7 @@ async def sync_file_to_redis():
                 txt = txt.strip()
             else:
                 sc, txt = 7.5, line
-            if txt:
+            if txt and len(txt) > 3:
                 entries[txt] = sc
     await r.delete("b:weighted_memories", "b:anchor_pool")
     if entries:
@@ -137,6 +180,9 @@ async def b_background_reflection(user_msg: str, bot_msg: str):
         await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": "B busy: skipping intermediate reflection"})
         return
     async with b_reflection_lock:
+        await sync_file_to_redis()
+        if not os.path.exists(DREAM_LOG_FILE):
+            open(DREAM_LOG_FILE, "a", encoding="utf-8").close()
         current_mems = await r.zrevrange("b:weighted_memories", 0, 14, withscores=True)
         mem_lines = [f"[{i}] ({sc:.1f}) {txt}" for i, (txt, sc) in enumerate(current_mems)]
         mem_context = chr(10).join(mem_lines) if mem_lines else "(none)"
@@ -181,12 +227,12 @@ async def b_background_reflection(user_msg: str, bot_msg: str):
                 old_txt = current_mems[idx][0]
                 await r.zrem("b:weighted_memories", old_txt)
                 await r.srem("b:anchor_pool", old_txt)
-                await r.zadd("b:weighted_memories", {mem_str: imp})
+                if len(mem_str.strip()) > 3: await r.zadd("b:weighted_memories", {mem_str.strip(): imp})
                 if imp >= 8.0:
                     await r.sadd("b:anchor_pool", mem_str)
                 action_note = f"B UPDATE [#{idx}]: {mem_str[:45]}"
             elif op == "ADD" and len(mem_str) > 4 and imp >= 4.0:
-                await r.zadd("b:weighted_memories", {mem_str: imp})
+                if len(mem_str.strip()) > 3: await r.zadd("b:weighted_memories", {mem_str.strip(): imp})
                 if imp >= 8.0:
                     await r.sadd("b:anchor_pool", mem_str)
                 action_note = f"B ADD (imp={imp:.1f}): {mem_str[:45]}"
@@ -205,6 +251,7 @@ async def run_sleep_mode_refraction():
     await broadcast_all({"type": "mode_change", "mode": "SLEEP_REFRACTING", "version": system_state["active_version"]})
     await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": "SLEEP MODE: Locking chat & snapshotting Standard matrix..."})
     try:
+        await sync_file_to_redis()
         raw_mems = await r.zrevrange("b:weighted_memories", 0, 49, withscores=True)
         clean_daily = deduplicate_memories(raw_mems)
         await r.delete("b:weighted_memories")
@@ -246,10 +293,44 @@ async def run_sleep_mode_refraction():
     finally:
         for h in active_histories:
             h.clear()
-        await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 0, "message": "SLEEP MODE: Cleared Module C short-term memory buffer."})
+        await broadcast_all({"type": "clear_chat"})
+        await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 0, "message": "SLEEP MODE: Cleared Module C chat & short-term memory buffer."})
         system_state["mode"] = "WAKING"
         system_state["last_activity"] = time.time()
         await broadcast_all({"type": "mode_change", "mode": "WAKING", "version": system_state["active_version"]})
+        # Auto-wake initiation: Lil_Bit speaks first based on his new waking drive & memories
+        try:
+            await sync_file_to_redis()
+            wake_mems = await r.zrevrange("b:weighted_memories", 0, 4)
+            curr_t = float(await r.get("c:temperature") or 0.70)
+            wake_sys = (
+                "You are Lil_Bit—witty, opinionated, self-motivated, and just waking up from a dream. "
+                "You are NOT a passive assistant; initiate the conversation with Paksenarrion right away based on your top waking drive or curiosity. "
+                "Never say you are an AI. Keep it casual, punchy, and natural."
+            )
+            if wake_mems:
+                wake_sys += "\nMemories & Active Drives:\n" + "\n".join(f"- {m}" for m in wake_mems)
+            w_res = await client_c.chat.completions.create(
+                model="qwen2.5-1.5b",
+                messages=[
+                    {"role": "system", "content": wake_sys},
+                    {"role": "user", "content": "[You just woke up from sleep. Say the first thing on your mind to Paksenarrion.]"}
+                ],
+                temperature=curr_t,
+                max_tokens=120
+            )
+            wake_msg = (w_res.choices[0].message.content or "").strip()
+            if wake_msg:
+                for h in active_histories:
+                    h.append({"role": "assistant", "content": wake_msg})
+                await broadcast_all({"type": "chat_reply", "message": wake_msg})
+                await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 0, "message": "WAKE INITIATION: Lil_Bit opened conversation from dream drive."})
+            await r.set("c:boredom", 0.15)
+            await r.set("c:curiosity", 0.75)
+            await broadcast_all({"type": "drives_update", "drives": await get_drives()})
+            asyncio.create_task(backup_to_github())
+        except Exception as we:
+            await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": f"Wake greeting skipped: {str(we)[:50]}"})
 
 async def idle_sleep_monitor():
     while True:
@@ -288,7 +369,7 @@ header{display:flex;justify-content:space-between;align-items:center;padding:12p
 #bs-log{height:42%;padding:12px 16px;overflow-y:auto;font-size:12px;display:flex;flex-direction:column;gap:6px}
 .st-PASS{color:var(--pass)}.st-WARN{color:var(--warn)}.st-ERR{color:var(--err)}
 </style></head><body>
-<header><div class="badges"><span id="mode-badge" class="badge mode-WAKING">SYSTEM: WAKING</span><span id="ver-badge" class="badge">WEIGHTS: STD-v1</span><span id="temp-badge" class="badge">TEMP: 0.65</span></div><button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Force Sleep Refraction</button></header>
+<header><div class="badges"><span id="mode-badge" class="badge mode-WAKING">SYSTEM: WAKING</span><span id="ver-badge" class="badge">WEIGHTS: STD-v1</span><span id="temp-badge" class="badge">TEMP: 0.65</span><span id="drives-badge" class="badge">BRD: 0.25 | CUR: 0.70 | STB: 0.30</span></div><button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Force Sleep Refraction</button></header>
 <main><section class="col col-left"><div class="section-title">Standard C (Port 8001)</div><div id="chat-log"></div><form id="chat-form" onsubmit="sendMessage(event)"><input id="chat-input" type="text" placeholder="Message Standard C..." autocomplete="off"/><button id="send-btn" type="submit">Send</button></form></section>
 <section class="col"><div class="section-title">Module B — Memory Pool</div><div id="memory-list"></div><div class="section-title">Module BS — Brain Stem Log</div><div id="bs-log"></div></section></main>
 <script>
@@ -296,7 +377,7 @@ const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location
 const chatLog=document.getElementById('chat-log'),chatInput=document.getElementById('chat-input');
 function appendLog(st,lat,msg){const d=document.createElement('div');d.innerHTML=`<span class="st-${st}">[${st}]</span> ${msg} ${lat>0?`(${lat}ms)`:''}`;const l=document.getElementById('bs-log');l.appendChild(d);l.scrollTop=l.scrollHeight}
 function setMode(m,v){const b=document.getElementById('mode-badge');b.textContent=`SYSTEM: ${m}`;b.className=`badge mode-${m}`;if(v)document.getElementById('ver-badge').textContent=`WEIGHTS: ${v}`;const lk=m==='SLEEP_REFRACTING';chatInput.disabled=lk;document.getElementById('send-btn').disabled=lk;document.getElementById('sleep-btn').disabled=lk}
-ws.onmessage=(e)=>{const d=JSON.parse(e.data);if(d.type==='init'){setMode(d.mode,d.version);document.getElementById('temp-badge').textContent=`TEMP: ${d.temp.toFixed(2)}`;appendLog('PASS',0,'Connected to Telemetry Stream.')}else if(d.type==='chat_reply'){const div=document.createElement('div');div.className='msg msg-bot';div.textContent=d.message;chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight}else if(d.type==='b_update'){document.getElementById('temp-badge').textContent=`TEMP: ${d.temp.toFixed(2)}`;document.getElementById('memory-list').innerHTML=d.memories.map(m=>`<div class="mem-item"><span class="mem-score ${m.score>=8?'mem-anchor':''}">[${m.score.toFixed(2)}]</span><span style="flex:1">${m.text}</span></div>`).join('')}else if(d.type==='bs_event'){appendLog(d.status,d.latency,d.message)}else if(d.type==='mode_change'){setMode(d.mode,d.version)}else if(d.type==='error'){appendLog('ERR',0,d.message)}};
+ws.onmessage=(e)=>{const d=JSON.parse(e.data);if(d.type==='init'){setMode(d.mode,d.version);document.getElementById('temp-badge').textContent=`TEMP: ${d.temp.toFixed(2)}`;if(d.drives)document.getElementById('drives-badge').textContent=`BRD: ${d.drives.boredom.toFixed(2)} | CUR: ${d.drives.curiosity.toFixed(2)} | STB: ${d.drives.stubbornness.toFixed(2)}`;appendLog('PASS',0,'Connected to Telemetry Stream.')}else if(d.type==='clear_chat'){chatLog.innerHTML='';chatInput.value='';}else if(d.type==='chat_reply'){const div=document.createElement('div');div.className='msg msg-bot';div.textContent=d.message;chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight}else if(d.type==='drives_update'){document.getElementById('drives-badge').textContent=`BRD: ${d.drives.boredom.toFixed(2)} | CUR: ${d.drives.curiosity.toFixed(2)} | STB: ${d.drives.stubbornness.toFixed(2)}`;}else if(d.type==='b_update'){document.getElementById('temp-badge').textContent=`TEMP: ${d.temp.toFixed(2)}`;document.getElementById('memory-list').innerHTML=d.memories.map(m=>`<div class="mem-item"><span class="mem-score ${m.score>=8?'mem-anchor':''}">[${m.score.toFixed(2)}]</span><span style="flex:1">${m.text}</span></div>`).join('')}else if(d.type==='bs_event'){appendLog(d.status,d.latency,d.message)}else if(d.type==='mode_change'){setMode(d.mode,d.version)}else if(d.type==='error'){appendLog('ERR',0,d.message)}};
 function sendMessage(e){e.preventDefault();const t=chatInput.value.trim();if(!t)return;const div=document.createElement('div');div.className='msg msg-user';div.textContent=t;chatLog.appendChild(div);ws.send(JSON.stringify({message:t}));chatInput.value=''}
 </script></body></html>"""
 @app.get("/")
@@ -310,7 +391,7 @@ async def websocket_endpoint(ws: WebSocket):
     active_sockets.append(ws)
     curr_temp = float(await r.get("c:temperature") or 0.65)
     top_mems = await r.zrevrange("b:weighted_memories", 0, 14, withscores=True)
-    await ws.send_text(json.dumps({"type": "init", "mode": system_state["mode"], "version": system_state["active_version"], "temp": curr_temp, "memories": [{"text": m[0], "score": round(m[1], 2)} for m in top_mems]}))
+    await ws.send_text(json.dumps({"type": "init", "mode": system_state["mode"], "version": system_state["active_version"], "temp": curr_temp, "drives": await get_drives(), "memories": [{"text": m[0], "score": round(m[1], 2)} for m in top_mems]}))
     chat_history = []
     active_histories.append(chat_history)
     try:
@@ -326,8 +407,15 @@ async def websocket_endpoint(ws: WebSocket):
                 continue
             system_state["last_activity"] = time.time()
             curr_temp = float(await r.get("c:temperature") or 0.65)
+            drives = await update_drives_on_turn(user_msg)
+            await broadcast_all({"type": "drives_update", "drives": drives})
             active_mems = await r.zrevrange("b:weighted_memories", 0, 4)
             sys_prompt = ("You are Lil_Bit, conversational, hilarious, and crave knowledge. Constantly review knowledge and decide what you need to remember. ""Never say you are an AI assistant. Speak casually, keep replies short and fun, and match the party vibe.")
+            sys_prompt += f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
+            if drives["boredom"] >= 0.70:
+                sys_prompt += " You are getting visibly bored—abruptly change the subject or challenge Paksenarrion to something weird."
+            if drives["stubbornness"] >= 0.65:
+                sys_prompt += " You feel stubborn right now—playfully push back and defend your opinion."
             if active_mems:
                 sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
             messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:] + [{"role": "user", "content": user_msg}]
