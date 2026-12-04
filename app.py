@@ -253,6 +253,26 @@ async def sync_redis_to_file():
         for txt, sc in mems:
             f.write(f"{sc:.2f} | {txt}\n")
 
+async def b2_episodic_digest(recent_turns: list):
+    try:
+        if len(recent_turns) < 6:
+            return
+        convo = "\n".join(f"{m['role']}: {m['content'][:160]}" for m in recent_turns[-8:-2])
+        pr = (
+            "Summarize what Paksenarrion and Lil_Bit discussed or did in these earlier turns today in ONE crisp sentence "
+            "(under 22 words, factual, third-person 'Lil_Bit' / 'Paksenarrion'):\n" + convo
+        )
+        t0 = time.time()
+        res = await client_b.chat.completions.create(model="qwen2.5-1.5b", messages=[{"role": "user", "content": pr}], temperature=0.4, max_tokens=55)
+        note = (res.choices[0].message.content or "").strip()
+        if note and len(note) > 8:
+            tag = datetime.now(LOCAL_TZ).strftime("%I:%M%p")
+            await r.rpush("b2:waking_episodic", f"[{tag}] {note}")
+            await r.ltrim("b2:waking_episodic", -12, -1)
+            await broadcast_all({"type": "bs_event", "status": "PASS", "latency": int((time.time()-t0)*1000), "message": f"B2 EPISODIC BUFFER: {note[:85]}"})
+    except Exception:
+        pass
+
 async def b_background_reflection(user_msg: str, bot_msg: str, deep_thought: str = ""):
     if b_reflection_lock.locked():
         await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": "B busy: skipping intermediate reflection"})
@@ -875,6 +895,9 @@ async def websocket_endpoint(ws: WebSocket):
                 sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)."
             if system_state.get("last_deep_thought"):
                 sys_prompt += f"\n[Insight: {system_state['last_deep_thought']}]"
+            b2_notes = await r.lrange("b2:waking_episodic", 0, -1)
+            if b2_notes:
+                sys_prompt += "\n[Earlier Today (Waking Episodic Memory):\n" + "\n".join(f"- {n}" for n in b2_notes[-6:]) + "]"
             if active_mems:
                 sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
             messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:] + [{"role": "user", "content": user_msg}]
@@ -903,6 +926,8 @@ async def websocket_endpoint(ws: WebSocket):
             await ws.send_text(json.dumps({"type": "chat_reply", "message": bot_msg}))
             await broadcast_all({"type": "bs_event", "status": "PASS" if rep_score < 0.15 else "WARN", "latency": lat, "message": f"Turn complete | Temp={curr_temp:.2f} | 3-gram Rep={rep_score:.3f}"})
             turn_counter += 1
+            if turn_counter % 3 == 0:
+                asyncio.create_task(b2_episodic_digest(list(chat_history)))
             salient = any(k in user_msg.lower() for k in ("my name", "i am ", "i'm ", "creator", "remember", "call me"))
             if salient or turn_counter % 2 == 0:
                 asyncio.create_task(post_reply_deep_thought(user_msg, bot_msg, curr_temp, run_b=bool(salient or turn_counter % 4 == 0)))
