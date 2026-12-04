@@ -775,8 +775,9 @@ async def websocket_endpoint(ws: WebSocket):
     active_sockets.append(ws)
     curr_temp = float(await r.get("c:temperature") or 0.65)
     top_mems = await r.zrevrange("b:weighted_memories", 0, 14, withscores=True)
-    await ws.send_text(json.dumps({"type": "init", "mode": system_state["mode"], "version": system_state["active_version"], "temp": curr_temp, "drives": await get_drives(), "memories": [{"text": m[0], "score": round(m[1], 2)} for m in top_mems]}))
     chat_history = []
+    await load_waking_chat(chat_history)
+    await ws.send_text(json.dumps({"type": "init", "mode": system_state["mode"], "version": system_state["active_version"], "temp": curr_temp, "drives": await get_drives(), "memories": [{"text": m[0], "score": round(m[1], 2)} for m in top_mems], "history": chat_history[-24:]}))
     active_histories.append(chat_history)
     try:
         while True:
