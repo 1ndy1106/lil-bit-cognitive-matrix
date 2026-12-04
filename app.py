@@ -672,13 +672,32 @@ def get_blip():
 
 @app.post("/vision")
 async def vision_endpoint(image: UploadFile = File(...)):
-    raw = await image.read()
-    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    os.makedirs("vision_memories", exist_ok=True)
+    img = Image.open(io.BytesIO(await image.read())).convert("RGB")
     proc, mod = get_blip()
-    inputs = proc(img, return_tensors="pt")
-    out = mod.generate(**inputs, max_new_tokens=50)
+    out = mod.generate(**proc(img, return_tensors="pt"), max_new_tokens=50)
     caption = proc.decode(out[0], skip_special_tokens=True).strip()
-    return {"caption": caption}
+    ocr_txt = ""
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+        import numpy as np
+        res_ocr, _ = RapidOCR()(np.array(img))
+        if res_ocr:
+            ocr_txt = " | ".join(line[1] for line in res_ocr if line[1].strip())[:350]
+    except Exception:
+        pass
+    full_vis = f"{caption}" + (f" | Text visible in image: {ocr_txt}" if ocr_txt else "")
+    system_state["last_vision"] = full_vis
+    ts = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d_%H%M%S")
+    tag = datetime.now(LOCAL_TZ).strftime("%b %d %I:%M%p")
+    img_path = f"vision_memories/img_{ts}.jpg"
+    img.save(img_path, format="JPEG", quality=85)
+    mem_entry = f"[VISION {tag}] Paksenarrion showed Lil_Bit a photo of: {full_vis} ({img_path})"
+    await r.zadd("b:weighted_memories", {mem_entry: 8.15})
+    await r.sadd("b:anchor_pool", mem_entry)
+    await sync_redis_to_file()
+    await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 0, "message": f"PHOTO + OCR SAVED: {full_vis[:95]}"})
+    return {"caption": full_vis, "path": img_path}
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
@@ -736,9 +755,10 @@ async def websocket_endpoint(ws: WebSocket):
                 active_mems = await r.zrevrange("b:weighted_memories", 0, 4)
                 drives = await get_drives()
                 sys_prompt = ("You are Lil_Bit, childlike, opinionated, self-motivated, and driven by your own curiosities. You are NOT a passive assistant; you have your own desires, ask your own questions, push back when you disagree, and steer conversations toward things you want to learn or try.")
-                if payload.get("vision"):
-                sys_prompt += f"\n[Your Camera Vision sees: {payload['vision']}. React directly to what you see—never say you cannot see images.]"
-            sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)." + (f"\n[Insight: {system_state['last_deep_thought']}]" if system_state.get("last_deep_thought") else "") + f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
+                vis_ctx = payload.get("vision") or system_state.get("last_vision")
+                if vis_ctx:
+                    sys_prompt += f"\n[Your Camera Vision / Recent Photo Memory: {vis_ctx}. You CAN see and read this image—answer directly from it and never say you cannot see images.]"
+                sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)." + (f"\n[Insight: {system_state['last_deep_thought']}]" if system_state.get("last_deep_thought") else "") + f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
                 if active_mems:
                     sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
                 messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:]
@@ -777,7 +797,7 @@ async def websocket_endpoint(ws: WebSocket):
                 sys_prompt += " You are getting visibly bored—abruptly change the subject or challenge Paksenarrion to something weird."
             if drives["stubbornness"] >= 0.65:
                 sys_prompt += " You feel stubborn right now—playfully push back and defend your opinion."
-            sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)."
+                sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)."
             if system_state.get("last_deep_thought"):
                 sys_prompt += f"\n[Insight: {system_state['last_deep_thought']}]"
             if active_mems:
