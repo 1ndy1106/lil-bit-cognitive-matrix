@@ -519,7 +519,7 @@ function sendMessage(e){
   const txt=chatInput.value.trim();
   if(!txt)return;
   const div=document.createElement('div');div.className='msg msg-user';div.textContent=txt;
-  chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;if(d.type==='chat_reply')speakText(d.message);
+  chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;
   ws.send(JSON.stringify({message:txt}));chatInput.value='';chatInput.blur();setTimeout(()=>{chatInput.value='';chatInput.focus();},10);
   chatInput.setAttribute('value','');
   requestAnimationFrame(()=>{chatInput.value='';});
