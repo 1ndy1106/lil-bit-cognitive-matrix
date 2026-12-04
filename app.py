@@ -159,17 +159,19 @@ DREAM_LOG_FILE = "dreams.log"
 
 chat_history: List[dict] = []
 
-async def save_waking_chat():
-    await r.set("c:waking_chat", json.dumps(chat_history[-24:]))
+async def save_waking_chat(hist: list = None):
+    h = hist if hist is not None else chat_history
+    await r.set("c:waking_chat", json.dumps(h[-24:]))
 
-async def load_waking_chat():
+async def load_waking_chat(hist: list = None):
+    h = hist if hist is not None else chat_history
     raw = await r.get("c:waking_chat")
     if raw:
         try:
             items = json.loads(raw)
             if isinstance(items, list):
-                chat_history.clear()
-                chat_history.extend(items[-24:])
+                h.clear()
+                h.extend(items[-24:])
         except Exception:
             pass
 
@@ -841,7 +843,7 @@ async def websocket_endpoint(ws: WebSocket):
                     continue
                 lat = int((time.time() - t0) * 1000)
                 chat_history.append({"role": "assistant", "content": bot_msg})
-                await save_waking_chat()
+                await save_waking_chat(chat_history)
                 await ws.send_text(json.dumps({"type": "replace_last_reply", "message": bot_msg, "temp": curr_temp}))
                 await broadcast_all({"type": "bs_event", "status": "PASS", "latency": lat, "message": f"REGENERATED at Temp={curr_temp:.2f}"})
                 if turn_counter % 4 == 0:
