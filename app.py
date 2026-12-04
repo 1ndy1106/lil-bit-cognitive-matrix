@@ -89,11 +89,22 @@ ANCHOR_PROMPTS = [
     "Summarize why memory decay prevents overfitting in neural networks."
 ]
 
+def check_missing_user_fact(user_msg: str, mems: list, b2: list, hist: list) -> str:
+    m = re.search(r"\b(?:what(?:'s| is| was)|who(?:'s| is)|where(?:'s| is| do)|do you know)\s+my\s+([a-zA-Z0-9_ ]{2,25})\??", user_msg.lower())
+    if not m:
+        return ""
+    topic = m.group(1).strip().rstrip("?.!")
+    tokens = [w for w in topic.split() if w not in ("favorite", "fav", "old", "new", "first", "last", "real", "full")]
+    corpus = " ".join(mems + b2 + [x["content"] for x in hist[-6:]]).lower()
+    if tokens and not any(t in corpus for t in tokens):
+        return f"\n[CRITICAL MEMORY CHECK: You are an AI named Lil_Bit (never say 'as a child') and you have NO memory about Paksenarrion's '{topic}'. Reply in 1-2 punchy, casual sentences: say 'I don't know yet—you haven't told me!' and ask Paksenarrion directly. Never say 'explore together'.]"
+    return ""
+
 def strip_corpo_prose(text: str) -> str:
     banned = ("let me know if", "it's important to", "it is important to", "remember that my", "endeavor", "feel free to", "we can chat more about", "our journey", "delve into")
     sents = re.split(r'(?<=[.!?])\s+', text.strip())
     kept = [s for s in sents if not any(b in s.lower() for b in banned)]
-    cleaned = " ".join(kept).strip()
+    cleaned = re.sub(r"\b(well|hey|hi|oh),?\s+lil_bit[!,.]?", "Hey Paksenarrion!", " ".join(kept), flags=re.I).strip()
     return cleaned if len(cleaned) >= 6 else text.strip()
 
 def calculate_ngram_repetition(text: str, n: int = 3) -> float:
@@ -309,7 +320,7 @@ async def b_background_reflection(user_msg: str, bot_msg: str, deep_thought: str
         mem_lines = [f"[{i}] ({sc:.1f}) {txt}" for i, (txt, sc) in enumerate(current_mems)]
         mem_context = chr(10).join(mem_lines) if mem_lines else "(none)"
         prompt = (
-            "Extract ONE concise, real fact about the User (not about Lil_Bit, who is the AI assistant). "
+            "Extract ONE concrete, specific fact (about Paksenarrion, family/people, places, preferences, or what Lil_Bit learned/realized). Ignore generic chat filler. "
             "Never call the user Lil_Bit. Do NOT invent generic filler.\n"
             "Existing Memories:\n" + mem_context + "\n\n"
             "User: " + user_msg + "\nLil_Bit: " + bot_msg + "\n\n"
@@ -352,7 +363,7 @@ async def b_background_reflection(user_msg: str, bot_msg: str, deep_thought: str
                 if imp >= 8.0:
                     await r.sadd("b:anchor_pool", mem_str)
                 action_note = f"B UPDATE [#{idx}]: {mem_str[:45]}"
-            elif op == "ADD" and len(mem_str) > 4 and imp >= 4.0:
+            elif op == "ADD" and len(mem_str) > 4 and imp >= 3.0:
                 if len(mem_str.strip()) > 3: tagged_mem = tag_memory_category(mem_str)
                 await r.zadd("b:weighted_memories", {tagged_mem: imp})
                 if imp >= 8.0:
@@ -703,12 +714,12 @@ ws.onmessage=(e)=>{
     };
     bar.querySelector('.prev-btn').onclick=(ev)=>{ev.stopPropagation();if(div._idx>0){div._idx--;div._renderVer();ws.send(JSON.stringify({action:'select_reply',message:div._versions[div._idx]}));}};
     bar.querySelector('.next-btn').onclick=(ev)=>{ev.stopPropagation();if(div._idx<div._versions.length-1){div._idx++;div._renderVer();ws.send(JSON.stringify({action:'select_reply',message:div._versions[div._idx]}));}};
-    div.onclick=(ev)=>{if(ev.target.closest('.ver-nav'))return;if(div===chatLog.lastElementChild&&!document.getElementById('send-btn').disabled){div.style.opacity='0.5';ws.send(JSON.stringify({action:'regenerate'}));}};
+    div.onclick=(ev)=>{if(ev.target.closest('.ver-nav'))return;if(div===chatLog.lastElementChild&&!document.getElementById('send-btn').disabled){div.style.opacity='0.55';const rl=div.querySelector('.regen-bar span:last-child');if(rl)rl.textContent='⏳ regenerating (+T)...';ws.send(JSON.stringify({action:'regenerate'}));}};
     chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;if(d.type==='chat_reply')speakText(d.message);
   }else if(d.type==='replace_last_reply'){
     document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
     const bots=chatLog.querySelectorAll('.msg-bot');
-    if(bots.length){const last=bots[bots.length-1];last.style.opacity='1';last._versions.push(d.message);last._idx=last._versions.length-1;last._renderVer();chatLog.scrollTop=chatLog.scrollHeight;speakText(d.message);}
+    if(bots.length){const last=bots[bots.length-1];last.style.opacity='1';const rl2=last.querySelector('.regen-bar span:last-child');if(rl2)rl2.textContent='↻ tap bubble to regen (+T)';last._versions.push(d.message);last._idx=last._versions.length-1;last._renderVer();chatLog.scrollTop=chatLog.scrollHeight;speakText(d.message);}
   }else if(d.type==='temp_tick'){
     document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
   }else if(d.type==='drives_update'){
@@ -879,7 +890,8 @@ async def websocket_endpoint(ws: WebSocket):
                 sys_prompt += f"\nCurrent Time: {get_temporal_context()}. You are Lil_Bit; user is Paksenarrion (never call Paksenarrion Lil_Bit)." + (f"\n[Insight: {system_state['last_deep_thought']}]" if system_state.get("last_deep_thought") else "") + f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
                 if active_mems:
                     sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
-                messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:]
+                miss_hint = check_missing_user_fact(user_msg, active_mems, b2_notes, chat_history)
+                messages = [{"role": "system", "content": sys_prompt + miss_hint}] + chat_history[-8:]
                 t0 = time.time()
                 try:
                     res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=messages, temperature=curr_temp)
@@ -952,9 +964,7 @@ async def websocket_endpoint(ws: WebSocket):
             turn_counter += 1
             if turn_counter % 3 == 0:
                 asyncio.create_task(b2_episodic_digest(list(chat_history)))
-            salient = any(k in user_msg.lower() for k in ("my name", "i am ", "i'm ", "creator", "remember", "call me"))
-            if salient or turn_counter % 2 == 0:
-                asyncio.create_task(post_reply_deep_thought(user_msg, bot_msg, curr_temp, run_b=bool(salient or turn_counter % 4 == 0)))
+            asyncio.create_task(post_reply_deep_thought(user_msg, bot_msg, curr_temp, run_b=True))
     except WebSocketDisconnect:
         if ws in active_sockets:
             active_sockets.remove(ws)
