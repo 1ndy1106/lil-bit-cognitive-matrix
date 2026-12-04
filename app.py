@@ -452,7 +452,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
     <div class="section-title">Lil_Bit — Active Consciousness</div>
     <div id="chat-log"></div>
     <form id="chat-form" onsubmit="sendMessage(event)">
-      <button id="mic-btn" type="button" style="background:#1e293b;color:var(--text);border:1px solid var(--border);padding:0 11px;border-radius:8px;font-size:15px;cursor:pointer;flex-shrink:0" onclick="startMic()">🎤</button><input id="chat-input" type="text" placeholder="Talk to Lil_Bit..." autocomplete="off"/>
+      <input id="img-input" type="file" accept="image/*" style="display:none" onchange="sendImage(this)"/><button id="cam-btn" type="button" style="background:#1e293b;color:var(--text);border:1px solid var(--border);padding:0 10px;border-radius:8px;font-size:15px;cursor:pointer;flex-shrink:0" onclick="document.getElementById('img-input').click()">📷</button><button id="mic-btn" type="button" style="background:#1e293b;color:var(--text);border:1px solid var(--border);padding:0 11px;border-radius:8px;font-size:15px;cursor:pointer;flex-shrink:0" onclick="startMic()">🎤</button><input id="chat-input" type="text" placeholder="Talk to Lil_Bit..." autocomplete="off"/>
       <button id="cont-btn" type="button" style="background:#1e293b;color:var(--accent);border:1px solid var(--accent);padding:0 12px;border-radius:8px;font-weight:bold;font-size:13px;cursor:pointer;flex-shrink:0" onclick="if(!this.disabled)ws.send(JSON.stringify({action:'continue'}))">Cont.</button><button id="send-btn" type="submit">Send</button>
     </form>
   </section>
@@ -504,6 +504,30 @@ async function startMic(){
   }catch(err){appendLog('WARN',0,'Mic permission denied: '+err.message);}
 }
 updateVoiceBtn();
+
+
+async function sendImage(inp){
+  const file=inp.files&&inp.files[0];
+  if(!file)return;
+  const cb=document.getElementById('cam-btn');
+  cb.textContent='⏳';cb.style.borderColor='var(--warn)';
+  const url=URL.createObjectURL(file);
+  const note=(chatInput.value||'').trim();
+  chatInput.value='';
+  const div=document.createElement('div');div.className='msg msg-user';
+  div.innerHTML=`<img src="${url}" style="max-width:200px;max-height:180px;border-radius:8px;display:block;margin-bottom:4px"/>`+(note?`<div>${note}</div>`:'');
+  chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;
+  try{
+    const fd=new FormData();fd.append('image',file);
+    const resp=await fetch('/vision',{method:'POST',body:fd});
+    const data=await resp.json();
+    const cap=data.caption||'an image';
+    appendLog('PASS',0,'VISION: '+cap);
+    const msg=`[Paksenarrion shared an image showing: ${cap}]`+(note?` ${note}`:'');
+    ws.send(JSON.stringify({message:msg}));
+  }catch(err){appendLog('WARN',0,'Vision error: '+err.message);}
+  inp.value='';cb.textContent='📷';cb.style.borderColor='var(--border)';
+}
 
 const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/ws`);
 const chatLog=document.getElementById('chat-log'),chatInput=document.getElementById('chat-input');
@@ -633,6 +657,28 @@ async def stt_endpoint(audio: UploadFile = File(...)):
         wpm = int((len(text.split()) / dur) * 60) if text else 0
         tone = "fast/excited" if wpm > 165 else ("slow/thoughtful" if 0 < wpm < 95 else "conversational")
         return {"text": text, "tone": tone, "wpm": wpm}
+
+from PIL import Image
+import io
+from transformers import BlipProcessor, BlipForConditionalGeneration
+
+_blip_proc, _blip_mod = None, None
+def get_blip():
+    global _blip_proc, _blip_mod
+    if _blip_proc is None:
+        _blip_proc = BlipProcessor.from_pretrained("Salesforce/blip-image-captioning-base")
+        _blip_mod = BlipForConditionalGeneration.from_pretrained("Salesforce/blip-image-captioning-base")
+    return _blip_proc, _blip_mod
+
+@app.post("/vision")
+async def vision_endpoint(image: UploadFile = File(...)):
+    raw = await image.read()
+    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    proc, mod = get_blip()
+    inputs = proc(img, return_tensors="pt")
+    out = mod.generate(**inputs, max_new_tokens=50)
+    caption = proc.decode(out[0], skip_special_tokens=True).strip()
+    return {"caption": caption}
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
