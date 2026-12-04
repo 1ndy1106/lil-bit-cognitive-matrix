@@ -30,6 +30,8 @@ A persistent, self-motivated AI architecture built around a tri-module cognitive
 2. **Launch everything with one command:**
    ```bash
    ./start.sh
+
+   
    ```
 3. **Open the UI:**
    * Forward port **`8000`** in Codespaces (or visit `http://localhost:8000`).

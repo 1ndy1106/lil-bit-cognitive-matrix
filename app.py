@@ -378,7 +378,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 #chat-log{flex:1;padding:14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;-webkit-overflow-scrolling:touch}
 .msg{max-width:85%;padding:10px 14px;border-radius:12px;font-size:14px;line-height:1.45;white-space:pre-wrap;word-wrap:break-word}
 .msg-user{align-self:flex-end;background:#1e3a5f;border-bottom-right-radius:3px}
-.msg-bot{align-self:flex-start;background:var(--panel);border:1px solid var(--border);border-bottom-left-radius:3px}
+.msg-bot{align-self:flex-start;background:var(--panel);border:1px solid var(--border);border-bottom-left-radius:3px;cursor:pointer}.msg-bot:hover,.msg-bot:active{border-color:var(--accent)}.regen-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:10px;color:var(--muted);margin-top:6px;padding-top:4px;border-top:1px dashed rgba(139,155,180,0.2)}.ver-nav{display:inline-flex;align-items:center;gap:6px}.ver-btn{background:#1e293b;border:1px solid var(--border);color:var(--text);border-radius:4px;padding:1px 6px;font-size:10px;cursor:pointer}.ver-btn:disabled{opacity:0.3;cursor:default}
 #chat-form{display:flex;padding:10px;gap:8px;background:var(--panel);border-top:1px solid var(--border);flex-shrink:0}
 #chat-input{flex:1;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:11px 12px;border-radius:8px;font-size:16px;min-width:0}
 #chat-input:focus{outline:none;border-color:var(--accent)}
@@ -473,8 +473,26 @@ ws.onmessage=(e)=>{
   }else if(d.type==='clear_chat'){
     chatLog.innerHTML='';chatInput.value='';
   }else if(d.type==='chat_reply'){
-    const div=document.createElement('div');div.className='msg msg-bot';div.textContent=d.message;
+    const div=document.createElement('div');div.className='msg msg-bot';
+    div._versions=[d.message];div._idx=0;
+    const body=document.createElement('div');body.textContent=d.message;
+    const bar=document.createElement('div');bar.className='regen-bar';
+    bar.innerHTML='<span class="ver-nav"><button type="button" class="ver-btn prev-btn" disabled>◀</button><span class="ver-lbl">1/1</span><button type="button" class="ver-btn next-btn" disabled>▶</button></span><span>↻ tap bubble to regen (+T)</span>';
+    div.appendChild(body);div.appendChild(bar);
+    div._renderVer=()=>{
+      body.textContent=div._versions[div._idx];
+      bar.querySelector('.ver-lbl').textContent=`${div._idx+1}/${div._versions.length}`;
+      bar.querySelector('.prev-btn').disabled=(div._idx===0);
+      bar.querySelector('.next-btn').disabled=(div._idx===div._versions.length-1);
+    };
+    bar.querySelector('.prev-btn').onclick=(ev)=>{ev.stopPropagation();if(div._idx>0){div._idx--;div._renderVer();ws.send(JSON.stringify({action:'select_reply',message:div._versions[div._idx]}));}};
+    bar.querySelector('.next-btn').onclick=(ev)=>{ev.stopPropagation();if(div._idx<div._versions.length-1){div._idx++;div._renderVer();ws.send(JSON.stringify({action:'select_reply',message:div._versions[div._idx]}));}};
+    div.onclick=(ev)=>{if(ev.target.closest('.ver-nav'))return;if(div===chatLog.lastElementChild&&!document.getElementById('send-btn').disabled){div.style.opacity='0.5';ws.send(JSON.stringify({action:'regenerate'}));}};
     chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;
+  }else if(d.type==='replace_last_reply'){
+    document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
+    const bots=chatLog.querySelectorAll('.msg-bot');
+    if(bots.length){const last=bots[bots.length-1];last.style.opacity='1';last._versions.push(d.message);last._idx=last._versions.length-1;last._renderVer();chatLog.scrollTop=chatLog.scrollHeight;}
   }else if(d.type==='drives_update'){
     document.getElementById('drives-badge').textContent=`BRD: ${d.drives.boredom.toFixed(2)} | CUR: ${d.drives.curiosity.toFixed(2)} | STB: ${d.drives.stubbornness.toFixed(2)}`;
   }else if(d.type==='b_update'){
@@ -509,6 +527,41 @@ async def websocket_endpoint(ws: WebSocket):
             payload = json.loads(await ws.receive_text())
             if payload.get("action") == "trigger_sleep":
                 asyncio.create_task(run_sleep_mode_refraction())
+                continue
+            if payload.get("action") == "regenerate":
+                if system_state["mode"] == "SLEEP_REFRACTING" or len(chat_history) < 2:
+                    continue
+                if chat_history[-1]["role"] == "assistant":
+                    chat_history.pop()
+                last_user_msg = chat_history[-1]["content"]
+                curr_temp = min(1.20, round(float(await r.get("c:temperature") or 0.65) + 0.15, 2))
+                await r.set("c:temperature", curr_temp)
+                await sync_file_to_redis()
+                active_mems = await r.zrevrange("b:weighted_memories", 0, 4)
+                drives = await get_drives()
+                sys_prompt = ("You are Lil_Bit—witty, opinionated, self-motivated, and driven by your own curiosities. You are NOT a passive assistant; you have your own desires, ask your own questions, push back when you disagree, and steer conversations toward things you want to learn or try. Never say you are an AI. Keep replies punchy and natural.")
+                sys_prompt += f"\nInternal Drives: Boredom={drives['boredom']:.2f}, Curiosity={drives['curiosity']:.2f}, Stubbornness={drives['stubbornness']:.2f}."
+                if active_mems:
+                    sys_prompt += chr(10) + "Memories:" + chr(10) + chr(10).join(f"- {m}" for m in active_mems)
+                messages = [{"role": "system", "content": sys_prompt}] + chat_history[-8:]
+                t0 = time.time()
+                try:
+                    res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=messages, temperature=curr_temp)
+                    bot_msg = res.choices[0].message.content or ""
+                except Exception as e:
+                    await ws.send_text(json.dumps({"type": "error", "message": f"Port 8001 unreachable: {str(e)[:60]}"}))
+                    continue
+                lat = int((time.time() - t0) * 1000)
+                chat_history.append({"role": "assistant", "content": bot_msg})
+                await ws.send_text(json.dumps({"type": "replace_last_reply", "message": bot_msg, "temp": curr_temp}))
+                await broadcast_all({"type": "bs_event", "status": "PASS", "latency": lat, "message": f"REGENERATED at Temp={curr_temp:.2f}"})
+                if turn_counter % 4 == 0:
+                    asyncio.create_task(b_background_reflection(last_user_msg, bot_msg))
+                continue
+            if payload.get("action") == "select_reply":
+                chosen = str(payload.get("message", "")).strip()
+                if chosen and chat_history and chat_history[-1]["role"] == "assistant":
+                    chat_history[-1]["content"] = chosen
                 continue
             if system_state["mode"] == "SLEEP_REFRACTING":
                 continue
