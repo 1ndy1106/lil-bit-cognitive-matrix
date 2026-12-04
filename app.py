@@ -627,6 +627,16 @@ ws.onmessage=(e)=>{
     document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
     if(d.drives)document.getElementById('drives-badge').textContent=`BRD: ${d.drives.boredom.toFixed(2)} | CUR: ${d.drives.curiosity.toFixed(2)} | STB: ${d.drives.stubbornness.toFixed(2)}`;
     renderMems(d.memories);
+    if(Array.isArray(d.history)&&d.history.length){
+      chatLog.innerHTML='';
+      d.history.forEach(m=>{
+        const div=document.createElement('div');
+        div.className=m.role==='user'?'msg msg-user':'msg msg-bot';
+        div.textContent=m.content;
+        chatLog.appendChild(div);
+      });
+      chatLog.scrollTop=chatLog.scrollHeight;
+    }
     appendLog('PASS',0,'Connected to Telemetry Stream.');
   }else if(d.type==='clear_chat'){
     chatLog.innerHTML='';chatInput.value='';
