@@ -5,3 +5,5 @@ __pycache__/
 dump.rdb
 !dreams/
 !dreams/*.log
+checkpoints/
+uvicorn.log

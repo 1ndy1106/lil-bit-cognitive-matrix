@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+openai
+numpy
+redis
+llama-cpp-python
+edge-tts
+faster-whisper
+python-multipart
