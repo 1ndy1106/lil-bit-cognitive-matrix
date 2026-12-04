@@ -21,7 +21,7 @@ async def post_reply_deep_thought(u: str, b: str, t: float, run_b: bool = False)
     try:
         dt = min(1.15, round(t + 0.35, 2))
         t0 = time.time()
-        pr = f"Lil_Bit private subconscious (T={dt}). Paksenarrion: \"{u}\" | Spoken: \"{b}\". In 1-2 honest sentences, what went unsaid or what deeper angle do you notice?"
+        pr = f"You are Lil_Bit thinking silently to yourself in first person ('I', 'me') right after speaking to Paksenarrion. Paksenarrion said: \"{u}\" | You said: \"{b}\". In 1-2 honest first-person sentences (never refer to yourself as Lil_Bit or mention temperature), what are you secretly thinking or noticing?"
         res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=[{"role": "user", "content": pr}], temperature=dt, frequency_penalty=0.75, max_tokens=90)
         txt = (res.choices[0].message.content or "").strip()
         if txt:
@@ -574,7 +574,8 @@ async def websocket_endpoint(ws: WebSocket):
                     sp += f"\n[Insight: {system_state['last_deep_thought']}]"
                 if mems:
                     sp += "\nMemories:\n" + "\n".join(f"- {m}" for m in mems)
-                msgs = [{"role": "system", "content": sp}] + chat_history[-8:] + [{"role": "user", "content": "[Continue your previous thought naturally or follow your curiosity—keep it punchy.]"}]
+                sp += "\nIMPORTANT: Keep speaking directly in first person ('I', 'me') right where your last message left off. Never refer to yourself in third person."
+                msgs = [{"role": "system", "content": sp}] + chat_history[-8:]
                 t0 = time.time()
                 res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=msgs, temperature=min(1.05, round(curr_temp + 0.1, 2)), frequency_penalty=0.75, max_tokens=140)
                 cmsg = (res.choices[0].message.content or "").strip() or "..."
