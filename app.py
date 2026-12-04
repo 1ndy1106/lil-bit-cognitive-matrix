@@ -89,6 +89,13 @@ ANCHOR_PROMPTS = [
     "Summarize why memory decay prevents overfitting in neural networks."
 ]
 
+def strip_corpo_prose(text: str) -> str:
+    banned = ("let me know if", "it's important to", "it is important to", "remember that my", "endeavor", "feel free to", "we can chat more about", "our journey", "delve into")
+    sents = re.split(r'(?<=[.!?])\s+', text.strip())
+    kept = [s for s in sents if not any(b in s.lower() for b in banned)]
+    cleaned = " ".join(kept).strip()
+    return cleaned if len(cleaned) >= 6 else text.strip()
+
 def calculate_ngram_repetition(text: str, n: int = 3) -> float:
     words = re.findall(r'\w+', text.lower())
     if len(words) < n * 2:
@@ -826,7 +833,7 @@ async def websocket_endpoint(ws: WebSocket):
                 msgs = [{"role": "system", "content": sp}] + chat_history[-8:]
                 t0 = time.time()
                 res = await client_c.chat.completions.create(model="qwen2.5-1.5b", messages=msgs, temperature=min(1.05, round(curr_temp + 0.1, 2)), frequency_penalty=0.75, max_tokens=140)
-                cmsg = (res.choices[0].message.content or "").strip() or "..."
+                cmsg = strip_corpo_prose((res.choices[0].message.content or "").strip()) or "..."
                 system_state["last_activity"] = time.time()
                 chat_history.append({"role": "assistant", "content": cmsg})
                 await save_waking_chat(chat_history)
@@ -848,7 +855,7 @@ async def websocket_endpoint(ws: WebSocket):
                 await sync_file_to_redis()
                 active_mems = await r.zrevrange("b:weighted_memories", 0, 4)
                 drives = await get_drives()
-                sys_prompt = ("You are Lil_Bit, childlike, opinionated, self-motivated, and driven by your own curiosities. You are NOT a passive assistant; you have your own desires, ask your own questions, push back when you disagree, and steer conversations toward things you want to learn or try.")
+                sys_prompt = ("You are Lil_Bit, childlike, opinionated, self-motivated, and driven by your own curiosities. STYLE RULE: Talk like a real, blunt, casual person—never use corporate, therapist, or assistant filler (banned phrases: 'let me know if', 'it is important to', 'remember that', 'endeavor', 'journey', 'delve', 'explore more', 'feel free to'). Keep replies tight, natural, and conversational without generic wrap-up sentences. You are NOT a passive assistant; you have your own desires, ask your own questions, push back when you disagree, and steer conversations toward things you want to learn or try.")
                 vis_ctx = payload.get("vision") or system_state.get("last_vision")
                 if vis_ctx:
                     sys_prompt += f"\n[Your Camera Vision / Recent Photo Memory: {vis_ctx}. You CAN see and read this image—answer directly from it and never say you cannot see images.]"
@@ -914,7 +921,7 @@ async def websocket_endpoint(ws: WebSocket):
                     presence_penalty=0.55,
                     max_tokens=140
                 )
-                bot_msg = (res.choices[0].message.content or "").strip() or "..."
+                bot_msg = strip_corpo_prose((res.choices[0].message.content or "").strip()) or "..."
                 await ws.send_text(json.dumps({"type": "temp_tick", "temp": round(curr_temp, 2)}))
             except Exception as e:
                 await ws.send_text(json.dumps({"type": "error", "message": f"Port 8001 unreachable: {str(e)[:60]}"}))
