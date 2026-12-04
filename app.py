@@ -157,6 +157,8 @@ def _safe_float(val, default):
 
 DREAM_LOG_FILE = "dreams.log"
 
+chat_history: List[dict] = []
+
 async def save_waking_chat():
     await r.set("c:waking_chat", json.dumps(chat_history[-24:]))
 
