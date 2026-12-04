@@ -255,7 +255,6 @@ async def b_background_reflection(user_msg: str, bot_msg: str, deep_thought: str
         return
     async with b_reflection_lock:
         await sync_file_to_redis()
-    await load_waking_chat()
         if not os.path.exists(DREAM_LOG_FILE):
             open(DREAM_LOG_FILE, "a", encoding="utf-8").close()
         current_mems = await r.zrevrange("b:weighted_memories", 0, 14, withscores=True)
