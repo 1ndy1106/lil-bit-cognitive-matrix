@@ -593,11 +593,13 @@ async def websocket_endpoint(ws: WebSocket):
                         model="qwen2.5-1.5b",
                         messages=step_msgs,
                         temperature=clause_temp,
+                        frequency_penalty=0.85,
+                        presence_penalty=0.6,
                         max_tokens=36,
                         stop=[".", "?", "!", "\n"]
                     )
                     chunk = (res.choices[0].message.content or "").strip()
-                    if not chunk:
+                    if not chunk or chunk.lower() in partial.lower():
                         break
                     low_c = chunk.lower()
                     is_q_or_dec = any(k in low_c for k in ("what", "why", "how", "guess", "bet", "let's", "gonna", "should", "wonder", "actually", "or "))
