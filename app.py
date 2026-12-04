@@ -898,6 +898,7 @@ async def websocket_endpoint(ws: WebSocket):
             lat = int((time.time() - t0) * 1000)
             rep_score = calculate_ngram_repetition(bot_msg)
             chat_history.extend([{"role": "user", "content": user_msg}, {"role": "assistant", "content": bot_msg}])
+            await save_waking_chat(chat_history)
             await ws.send_text(json.dumps({"type": "chat_reply", "message": bot_msg}))
             await broadcast_all({"type": "bs_event", "status": "PASS" if rep_score < 0.15 else "WARN", "latency": lat, "message": f"Turn complete | Temp={curr_temp:.2f} | 3-gram Rep={rep_score:.3f}"})
             turn_counter += 1
