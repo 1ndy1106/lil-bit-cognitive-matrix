@@ -632,7 +632,7 @@ ws.onmessage=(e)=>{
       d.history.forEach(m=>{
         const div=document.createElement('div');
         div.className=m.role==='user'?'msg msg-user':'msg msg-bot';
-        div.textContent=m.content;
+        const txt=typeof m==='string'?m:(m.content??m.text??m.message??'');if(!txt)return;div.textContent=txt;
         chatLog.appendChild(div);
       });
       chatLog.scrollTop=chatLog.scrollHeight;
