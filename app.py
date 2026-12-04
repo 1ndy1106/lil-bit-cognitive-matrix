@@ -94,6 +94,44 @@ def _safe_float(val, default):
     except (TypeError, ValueError):
         return default
 
+MEMORY_FILE = "memories.txt"
+
+async def sync_file_to_redis():
+    if not os.path.exists(MEMORY_FILE):
+        with open(MEMORY_FILE, "w", encoding="utf-8") as f:
+            f.write("# Format: score | memory text (edit anytime)\n")
+        return
+    entries = {}
+    with open(MEMORY_FILE, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "|" in line:
+                sc_str, txt = line.split("|", 1)
+                try:
+                    sc = max(0.5, min(10.0, float(sc_str.strip())))
+                except ValueError:
+                    sc = 7.5
+                txt = txt.strip()
+            else:
+                sc, txt = 7.5, line
+            if txt:
+                entries[txt] = sc
+    await r.delete("b:weighted_memories", "b:anchor_pool")
+    if entries:
+        await r.zadd("b:weighted_memories", entries)
+        anchors = [t for t, s in entries.items() if s >= 8.0]
+        if anchors:
+            await r.sadd("b:anchor_pool", *anchors)
+
+async def sync_redis_to_file():
+    mems = await r.zrevrange("b:weighted_memories", 0, -1, withscores=True)
+    with open(MEMORY_FILE, "w", encoding="utf-8") as f:
+        f.write("# Format: score | memory text (edit anytime)\n")
+        for txt, sc in mems:
+            f.write(f"{sc:.2f} | {txt}\n")
+
 async def b_background_reflection(user_msg: str, bot_msg: str):
     if b_reflection_lock.locked():
         await broadcast_all({"type": "bs_event", "status": "WARN", "latency": 0, "message": "B busy: skipping intermediate reflection"})
