@@ -6,4 +6,7 @@ redis
 llama-cpp-python
 edge-tts
 faster-whisper
+rapidocr-onnxruntime
+transformers
+pillow
 python-multipart

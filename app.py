@@ -78,6 +78,17 @@ def calculate_ngram_repetition(text: str, n: int = 3) -> float:
     counts = Counter(ngrams)
     return sum(c - 1 for c in counts.values() if c > 1) / max(len(ngrams), 1)
 
+def tag_memory_category(text: str) -> str:
+    t = text.strip()
+    if re.match(r"^\[(FACT|DRIVE|SELF|VISION|EVENT)\]", t, re.I):
+        return t
+    low = t.lower()
+    if any(k in low for k in ("wants to", "curious about", "goal", "wishes")):
+        return f"[DRIVE] {t}"
+    if any(k in low for k in ("realized", "believes", "feels", "i am", "lil_bit is")):
+        return f"[SELF] {t}"
+    return f"[FACT] {t}"
+
 def deduplicate_memories(memories: List[Tuple[str, float]], similarity_threshold: float = 0.72) -> List[Tuple[str, float]]:
     cleaned, seen_sets = [], []
     for text, score in memories:
@@ -255,12 +266,14 @@ async def b_background_reflection(user_msg: str, bot_msg: str, deep_thought: str
                 old_txt = current_mems[idx][0]
                 await r.zrem("b:weighted_memories", old_txt)
                 await r.srem("b:anchor_pool", old_txt)
-                if len(mem_str.strip()) > 3: await r.zadd("b:weighted_memories", {mem_str.strip(): imp})
+                if len(mem_str.strip()) > 3: tagged_mem = tag_memory_category(mem_str)
+                    await r.zadd("b:weighted_memories", {tagged_mem: imp})
                 if imp >= 8.0:
                     await r.sadd("b:anchor_pool", mem_str)
                 action_note = f"B UPDATE [#{idx}]: {mem_str[:45]}"
             elif op == "ADD" and len(mem_str) > 4 and imp >= 4.0:
-                if len(mem_str.strip()) > 3: await r.zadd("b:weighted_memories", {mem_str.strip(): imp})
+                if len(mem_str.strip()) > 3: tagged_mem = tag_memory_category(mem_str)
+                    await r.zadd("b:weighted_memories", {tagged_mem: imp})
                 if imp >= 8.0:
                     await r.sadd("b:anchor_pool", mem_str)
                 action_note = f"B ADD (imp={imp:.1f}): {mem_str[:45]}"
@@ -281,7 +294,16 @@ async def run_sleep_mode_refraction():
     try:
         await sync_file_to_redis()
         raw_mems = await r.zrevrange("b:weighted_memories", 0, 49, withscores=True)
-        clean_daily = deduplicate_memories(raw_mems)
+        active_raw, archived_raw = [], []
+        for txt, sc in raw_mems:
+            (archived_raw if sc < 3.5 else active_raw).append((txt, sc))
+        if archived_raw:
+            with open("memories_archive.txt", "a", encoding="utf-8") as af:
+                ts_arc = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d %H:%M")
+                for txt, sc in archived_raw:
+                    af.write(f"[{ts_arc}] {sc:.2f} | {txt}\n")
+            await broadcast_all({"type": "bs_event", "status": "PASS", "latency": 0, "message": f"ARCHIVED {len(archived_raw)} faded memories to memories_archive.txt"})
+        clean_daily = deduplicate_memories(active_raw)
         await r.delete("b:weighted_memories")
         if clean_daily:
             await r.zadd("b:weighted_memories", {txt: sc for txt, sc in clean_daily})
