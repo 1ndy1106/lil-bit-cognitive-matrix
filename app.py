@@ -434,7 +434,14 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
     <span id="temp-badge" class="badge">T: 0.65</span>
     <span id="drives-badge" class="badge">BRD: 0.25 | CUR: 0.70 | STB: 0.30</span>
   </div>
-  <div style="display:flex;gap:6px"><button id="voice-btn" type="button" style="background:#1e293b;color:var(--muted);border:1px solid var(--border);padding:7px 10px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer" onclick="toggleVoice()">Voice: OFF</button><button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Sleep</button><button id="power-btn" style="background:#7f1d1d;color:#fecaca;border:1px solid #ef4444;padding:7px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer" onclick="ws.send(JSON.stringify({action:'toggle_power'}))">Stop</button></div>
+  <div style="display:flex;gap:6px"><select id="voice-sel" onchange="localStorage.setItem('lilbit_voice_id',this.value);if(voiceOn)speakText('Voice updated.');" style="background:#1e293b;color:var(--text);border:1px solid var(--border);padding:6px 6px;border-radius:6px;font-size:11px;cursor:pointer">
+  <option value="en-US-AvaNeural">Ava (Warm)</option>
+  <option value="en-US-EmmaNeural">Emma (Bright)</option>
+  <option value="en-US-JennyNeural">Jenny (Casual)</option>
+  <option value="en-US-AnaNeural">Ana (Young/Cute)</option>
+  <option value="en-US-AriaNeural">Aria (Expressive)</option>
+  <option value="en-US-BrianNeural">Brian (Chill)</option>
+</select><button id="voice-btn" type="button" style="background:#1e293b;color:var(--muted);border:1px solid var(--border);padding:7px 10px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer" onclick="toggleVoice()">Voice: OFF</button><button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Sleep</button><button id="power-btn" style="background:#7f1d1d;color:#fecaca;border:1px solid #ef4444;padding:7px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer" onclick="ws.send(JSON.stringify({action:'toggle_power'}))">Stop</button></div>
 </header>
 <nav id="mobile-tabs">
   <button class="tab-btn active" onclick="switchTab('chat', this)">Chat</button>
@@ -461,7 +468,10 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
 let voiceOn=localStorage.getItem('lilbit_voice_on')==='1';
 function updateVoiceBtn(){const b=document.getElementById('voice-btn');if(!b)return;b.textContent=voiceOn?'Voice: ON':'Voice: OFF';b.style.borderColor=voiceOn?'var(--pass)':'var(--border)';b.style.color=voiceOn?'var(--pass)':'var(--muted)';}
 function toggleVoice(){voiceOn=!voiceOn;localStorage.setItem('lilbit_voice_on',voiceOn?'1':'0');updateVoiceBtn();if(!voiceOn&&'speechSynthesis'in window)window.speechSynthesis.cancel();if(voiceOn)speakText('Voice online.');}
-function speakText(t){if(!voiceOn||!('speechSynthesis'in window)||!t)return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/[*_#`]/g,''));const vs=window.speechSynthesis.getVoices();const p=vs.find(v=>/en/i.test(v.lang)&&/(aria|jenny|zira|samantha|google us|natural)/i.test(v.name))||vs.find(v=>/en/i.test(v.lang));if(p)u.voice=p;u.pitch=1.12;u.rate=1.04;window.speechSynthesis.speak(u);}
+let curAudio=null;
+const vsel=document.getElementById('voice-sel');
+if(vsel&&localStorage.getItem('lilbit_voice_id'))vsel.value=localStorage.getItem('lilbit_voice_id');
+function speakText(t){if(!voiceOn||!t)return;if(curAudio){curAudio.pause();curAudio=null;}const vid=(document.getElementById('voice-sel')?.value)||'en-US-AvaNeural';curAudio=new Audio(`/tts?text=${encodeURIComponent(t)}&voice=${encodeURIComponent(vid)}`);curAudio.play().catch(()=>{});}
 function startMic(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){appendLog('WARN',0,'SpeechRecognition not supported.');return;}const m=document.getElementById('mic-btn'),r=new SR();r.lang='en-US';m.style.borderColor='var(--err)';m.textContent='🔴';r.onresult=(e)=>{chatInput.value=e.results[0][0].transcript;document.getElementById('chat-form').requestSubmit();};r.onend=()=>{m.style.borderColor='var(--border)';m.textContent='🎤';};r.start();}
 updateVoiceBtn();
 
@@ -551,6 +561,21 @@ ws.onmessage=(e)=>{
 @app.get("/")
 async def get_dashboard():
     return HTMLResponse(DASHBOARD_HTML)
+
+import edge_tts
+from fastapi.responses import Response
+
+@app.get("/tts")
+async def tts_endpoint(text: str, voice: str = "en-US-AvaNeural"):
+    clean = re.sub(r"[*_#`]", "", text).strip()[:600]
+    if not clean:
+        return Response(status_code=204)
+    comm = edge_tts.Communicate(clean, voice, rate="+4%", pitch="+4Hz")
+    audio = bytearray()
+    async for chunk in comm.stream():
+        if chunk["type"] == "audio":
+            audio.extend(chunk["data"])
+    return Response(content=bytes(audio), media_type="audio/mpeg")
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
