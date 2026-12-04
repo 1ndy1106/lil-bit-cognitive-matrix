@@ -434,7 +434,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
     <span id="temp-badge" class="badge">T: 0.65</span>
     <span id="drives-badge" class="badge">BRD: 0.25 | CUR: 0.70 | STB: 0.30</span>
   </div>
-  <div style="display:flex;gap:6px"><button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Sleep</button><button id="power-btn" style="background:#7f1d1d;color:#fecaca;border:1px solid #ef4444;padding:7px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer" onclick="ws.send(JSON.stringify({action:'toggle_power'}))">Stop</button></div>
+  <div style="display:flex;gap:6px"><button id="voice-btn" type="button" style="background:#1e293b;color:var(--muted);border:1px solid var(--border);padding:7px 10px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer" onclick="toggleVoice()">Voice: OFF</button><button id="sleep-btn" onclick="ws.send(JSON.stringify({action:'trigger_sleep'}))">Sleep</button><button id="power-btn" style="background:#7f1d1d;color:#fecaca;border:1px solid #ef4444;padding:7px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer" onclick="ws.send(JSON.stringify({action:'toggle_power'}))">Stop</button></div>
 </header>
 <nav id="mobile-tabs">
   <button class="tab-btn active" onclick="switchTab('chat', this)">Chat</button>
@@ -445,7 +445,7 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
     <div class="section-title">Lil_Bit — Active Consciousness</div>
     <div id="chat-log"></div>
     <form id="chat-form" onsubmit="sendMessage(event)">
-      <input id="chat-input" type="text" placeholder="Talk to Lil_Bit..." autocomplete="off"/>
+      <button id="mic-btn" type="button" style="background:#1e293b;color:var(--text);border:1px solid var(--border);padding:0 11px;border-radius:8px;font-size:15px;cursor:pointer;flex-shrink:0" onclick="startMic()">🎤</button><input id="chat-input" type="text" placeholder="Talk to Lil_Bit..." autocomplete="off"/>
       <button id="cont-btn" type="button" style="background:#1e293b;color:var(--accent);border:1px solid var(--accent);padding:0 12px;border-radius:8px;font-weight:bold;font-size:13px;cursor:pointer;flex-shrink:0" onclick="if(!this.disabled)ws.send(JSON.stringify({action:'continue'}))">Cont.</button><button id="send-btn" type="submit">Send</button>
     </form>
   </section>
@@ -457,6 +457,14 @@ main{flex:1;display:flex;overflow:hidden;min-height:0}
   </section>
 </main>
 <script>
+
+let voiceOn=localStorage.getItem('lilbit_voice_on')==='1';
+function updateVoiceBtn(){const b=document.getElementById('voice-btn');if(!b)return;b.textContent=voiceOn?'Voice: ON':'Voice: OFF';b.style.borderColor=voiceOn?'var(--pass)':'var(--border)';b.style.color=voiceOn?'var(--pass)':'var(--muted)';}
+function toggleVoice(){voiceOn=!voiceOn;localStorage.setItem('lilbit_voice_on',voiceOn?'1':'0');updateVoiceBtn();if(!voiceOn&&'speechSynthesis'in window)window.speechSynthesis.cancel();if(voiceOn)speakText('Voice online.');}
+function speakText(t){if(!voiceOn||!('speechSynthesis'in window)||!t)return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/[*_#`]/g,''));const vs=window.speechSynthesis.getVoices();const p=vs.find(v=>/en/i.test(v.lang)&&/(aria|jenny|zira|samantha|google us|natural)/i.test(v.name))||vs.find(v=>/en/i.test(v.lang));if(p)u.voice=p;u.pitch=1.12;u.rate=1.04;window.speechSynthesis.speak(u);}
+function startMic(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){appendLog('WARN',0,'SpeechRecognition not supported.');return;}const m=document.getElementById('mic-btn'),r=new SR();r.lang='en-US';m.style.borderColor='var(--err)';m.textContent='🔴';r.onresult=(e)=>{chatInput.value=e.results[0][0].transcript;document.getElementById('chat-form').requestSubmit();};r.onend=()=>{m.style.borderColor='var(--border)';m.textContent='🎤';};r.start();}
+updateVoiceBtn();
+
 const ws=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/ws`);
 const chatLog=document.getElementById('chat-log'),chatInput=document.getElementById('chat-input');
 function switchTab(which,btn){
@@ -471,7 +479,7 @@ function sendMessage(e){
   const txt=chatInput.value.trim();
   if(!txt)return;
   const div=document.createElement('div');div.className='msg msg-user';div.textContent=txt;
-  chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;
+  chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;if(d.type==='chat_reply')speakText(d.message);
   ws.send(JSON.stringify({message:txt}));
   chatInput.value='';
 }
@@ -518,11 +526,11 @@ ws.onmessage=(e)=>{
     bar.querySelector('.prev-btn').onclick=(ev)=>{ev.stopPropagation();if(div._idx>0){div._idx--;div._renderVer();ws.send(JSON.stringify({action:'select_reply',message:div._versions[div._idx]}));}};
     bar.querySelector('.next-btn').onclick=(ev)=>{ev.stopPropagation();if(div._idx<div._versions.length-1){div._idx++;div._renderVer();ws.send(JSON.stringify({action:'select_reply',message:div._versions[div._idx]}));}};
     div.onclick=(ev)=>{if(ev.target.closest('.ver-nav'))return;if(div===chatLog.lastElementChild&&!document.getElementById('send-btn').disabled){div.style.opacity='0.5';ws.send(JSON.stringify({action:'regenerate'}));}};
-    chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;
+    chatLog.appendChild(div);chatLog.scrollTop=chatLog.scrollHeight;if(d.type==='chat_reply')speakText(d.message);
   }else if(d.type==='replace_last_reply'){
     document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
     const bots=chatLog.querySelectorAll('.msg-bot');
-    if(bots.length){const last=bots[bots.length-1];last.style.opacity='1';last._versions.push(d.message);last._idx=last._versions.length-1;last._renderVer();chatLog.scrollTop=chatLog.scrollHeight;}
+    if(bots.length){const last=bots[bots.length-1];last.style.opacity='1';last._versions.push(d.message);last._idx=last._versions.length-1;last._renderVer();chatLog.scrollTop=chatLog.scrollHeight;speakText(d.message);}
   }else if(d.type==='temp_tick'){
     document.getElementById('temp-badge').textContent=`T: ${d.temp.toFixed(2)}`;
   }else if(d.type==='drives_update'){
